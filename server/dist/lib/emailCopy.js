@@ -1,15 +1,13 @@
 import { prisma } from './prisma.js';
-import { EMAIL_TOGGLE_KEYS, EMAIL_TOGGLE_LABELS } from './emailToggles.js';
+import { EMAIL_TOGGLE_KEYS, EMAIL_TOGGLE_LABELS, readLegacyWorkflowRows } from './emailToggles.js';
+import { DEFAULT_WORKFLOW_TEMPLATES, WORKFLOW_MAIL_KEYS, isOutdatedWorkflowBody, workflowPlaceholders, } from './workflowDefaults.js';
 export const EMAIL_COPY_PLACEHOLDERS = {
+    ...Object.fromEntries(WORKFLOW_MAIL_KEYS.map((key) => [key, workflowPlaceholders(key)])),
     invite: ['name', 'role', 'setupUrl', 'appName'],
     vendorInvite: ['name', 'setupUrl', 'appName'],
     adminPasswordReset: ['name', 'appName'],
     passwordReset: ['name', 'resetUrl', 'appName'],
-    interviewScheduled: ['candidateName', 'type', 'scheduledAt', 'meetingLink', 'location'],
-    interviewUpdated: ['candidateName', 'type', 'scheduledAt', 'meetingLink', 'location'],
-    interviewCancelled: ['recipientName', 'type', 'scheduledAt', 'candidateName'],
     interviewReminder: ['recipientName', 'type', 'scheduledAt', 'hoursUntil', 'meetingLink', 'location', 'candidateName'],
-    interviewerAssigned: ['recipientName', 'candidateName', 'type', 'scheduledAt', 'meetingLink', 'location', 'headline'],
     offerSent: ['candidateName', 'appName', 'portalOfferUrl'],
     offerAccepted: ['recipientName', 'candidateName', 'jobTitle'],
     offerDeclined: ['recipientName', 'candidateName', 'jobTitle'],
@@ -19,10 +17,7 @@ export const EMAIL_COPY_PLACEHOLDERS = {
     offerRejectedStaff: ['recipientName', 'subject', 'body'],
     candidateStatus: ['candidateName', 'jobTitle', 'status', 'message', 'portalUrl'],
     candidateStatusStaff: ['recipientName', 'subject', 'body'],
-    jobDescription: ['candidateName', 'jobTitle', 'client', 'jobCode', 'jobDescription'],
-    referralSubmitted: ['referrerName', 'candidateName', 'jobTitle', 'appName'],
-    referralStatus: ['referrerName', 'candidateName', 'jobTitle', 'status'],
-    newCandidate: ['recipientName', 'candidateName', 'jobTitle'],
+    jobDescription: ['candidateName', 'jobTitle', 'jobCode', 'jobDescription'],
     vendorAssignment: ['recipientName', 'vendorName', 'roles', 'portalUrl'],
     vendorCreationRequest: ['recipientName', 'subject', 'body'],
     vendorCreationApproved: ['recipientName', 'subject', 'body'],
@@ -38,6 +33,7 @@ export const EMAIL_COPY_PLACEHOLDERS = {
     m365Test: ['appName'],
 };
 export const DEFAULT_EMAIL_COPY = {
+    ...Object.fromEntries(WORKFLOW_MAIL_KEYS.map((key) => [key, { subject: DEFAULT_WORKFLOW_TEMPLATES[key].subject, body: DEFAULT_WORKFLOW_TEMPLATES[key].body }])),
     invite: {
         subject: "You're invited to {{appName}}",
         body: 'Hello {{name}},\n\nYou are invited to {{appName}} as {{role}}.\n\nChoose your password (the link works once and expires in 24 hours):\n{{setupUrl}}',
@@ -54,25 +50,9 @@ export const DEFAULT_EMAIL_COPY = {
         subject: 'Reset your {{appName}} password',
         body: 'Hello {{name}},\n\nUse this link to choose a new password:\n{{resetUrl}}',
     },
-    interviewScheduled: {
-        subject: 'Interview scheduled — {{type}}',
-        body: 'Hello {{candidateName}},\n\nYour {{type}} interview is scheduled for {{scheduledAt}}.\nLocation: {{location}}\nMeeting: {{meetingLink}}',
-    },
-    interviewUpdated: {
-        subject: 'Interview updated — {{type}}',
-        body: 'Hello {{candidateName}},\n\nYour {{type}} interview details changed.\nWhen: {{scheduledAt}}\nLocation: {{location}}\nMeeting: {{meetingLink}}',
-    },
-    interviewCancelled: {
-        subject: 'Interview cancelled — {{type}}',
-        body: 'Hello {{recipientName}},\n\nThe {{type}} interview for {{candidateName}} on {{scheduledAt}} has been cancelled.',
-    },
     interviewReminder: {
         subject: 'Interview reminder — {{type}}',
         body: 'Hello {{recipientName}},\n\nA {{type}} interview for {{candidateName}} starts in about {{hoursUntil}} hour(s), at {{scheduledAt}}.\nLocation: {{location}}\nMeeting: {{meetingLink}}',
-    },
-    interviewerAssigned: {
-        subject: '{{headline}}',
-        body: 'Hello {{recipientName}},\n\nYou are assigned to interview {{candidateName}} ({{type}}) at {{scheduledAt}}.\nLocation: {{location}}\nMeeting: {{meetingLink}}',
     },
     offerSent: {
         subject: 'Congratulations — your offer from {{appName}}',
@@ -112,19 +92,7 @@ export const DEFAULT_EMAIL_COPY = {
     },
     jobDescription: {
         subject: 'Job description — {{jobTitle}}',
-        body: 'Hello {{candidateName}},\n\nRole: {{jobTitle}}\nClient: {{client}}\nCode: {{jobCode}}\n\n{{jobDescription}}',
-    },
-    referralSubmitted: {
-        subject: 'Referral submitted — {{candidateName}}',
-        body: 'Hello {{referrerName}},\n\nYour referral {{candidateName}} for {{jobTitle}} was submitted.',
-    },
-    referralStatus: {
-        subject: 'Referral update — {{candidateName}}',
-        body: 'Hello {{referrerName}},\n\n{{candidateName}} ({{jobTitle}}) is now {{status}}.',
-    },
-    newCandidate: {
-        subject: 'New candidate — {{candidateName}}',
-        body: 'Hello {{recipientName}},\n\n{{candidateName}} was added for {{jobTitle}}.',
+        body: 'Hello {{candidateName}},\n\nRole: {{jobTitle}}\nCode: {{jobCode}}\n\n{{jobDescription}}',
     },
     vendorAssignment: {
         subject: 'New job assignments — {{vendorName}}',
@@ -180,10 +148,15 @@ export const DEFAULT_EMAIL_COPY = {
     },
 };
 const SETTING_KEY = 'email_copy';
+const WORKFLOW_KEY_SET = new Set(WORKFLOW_MAIL_KEYS);
+export function isWorkflowKey(key) {
+    return WORKFLOW_KEY_SET.has(key);
+}
 function slotList(value) {
     if (!Array.isArray(value))
         return [];
     const allowed = new Set([
+        'admin',
         'hr_head',
         'ta_manager',
         'hiring_manager',
@@ -195,6 +168,8 @@ function slotList(value) {
         'referral_team',
         'referrer',
         'vendor',
+        'profile_owner',
+        'profile_requester',
     ]);
     return [...new Set(value.map((item) => String(item)).filter((item) => allowed.has(item)))];
 }
@@ -230,18 +205,28 @@ export async function getEmailCopies() {
             return {};
         }
     })();
+    const legacy = await readLegacyWorkflowRows();
     return Object.fromEntries(EMAIL_TOGGLE_KEYS.map((key) => {
-        const row = stored[key];
+        const workflowDefault = isWorkflowKey(key) ? DEFAULT_WORKFLOW_TEMPLATES[key] : null;
+        // Workflow emails kept their wording in a separate setting before; read it until the next save.
+        const row = stored[key] ?? (workflowDefault ? legacy[key] : undefined);
         const storedRow = row && typeof row === 'object' ? row : {};
-        const subject = typeof storedRow.subject === 'string' ? storedRow.subject : DEFAULT_EMAIL_COPY[key].subject;
-        const body = typeof storedRow.body === 'string' ? storedRow.body : DEFAULT_EMAIL_COPY[key].body;
+        let subject = typeof storedRow.subject === 'string' && storedRow.subject.trim() ? storedRow.subject : DEFAULT_EMAIL_COPY[key].subject;
+        let body = typeof storedRow.body === 'string' ? storedRow.body : DEFAULT_EMAIL_COPY[key].body;
+        let cc = Array.isArray(storedRow.cc) ? slotList(storedRow.cc) : workflowDefault?.cc ?? [];
+        if (workflowDefault && isOutdatedWorkflowBody(key, body)) {
+            subject = workflowDefault.subject;
+            body = workflowDefault.body;
+            cc = [...workflowDefault.cc];
+        }
         return [
             key,
             {
                 subject,
                 body,
-                to: slotList(storedRow.to),
-                cc: slotList(storedRow.cc),
+                // Recipients never set fall back to the email's default audience (none for app emails).
+                to: Array.isArray(storedRow.to) ? slotList(storedRow.to) : [...(workflowDefault?.to ?? [])],
+                cc,
                 bcc: slotList(storedRow.bcc),
                 extraTo: addressList(storedRow.extraTo),
                 extraCc: addressList(storedRow.extraCc),

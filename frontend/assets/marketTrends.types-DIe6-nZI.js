@@ -1,0 +1,1 @@
+var e=[`1-3 yrs`,`3-4 yrs`,`4-5 yrs`,`5-6 yrs`,`7-8 yrs`,`9-10 yrs`];function t(e){return Math.round(e*10)/10}function n(e,n,r){let i=e.find(e=>e.experience===n);return!i||!Number.isFinite(r)||r<=0?null:t(t((i.minCtc+i.maxCtc)/2)*r)}function r(){return e.map(e=>({experience:e,minCtc:0,maxCtc:0}))}export{r as n,n as r,e as t};

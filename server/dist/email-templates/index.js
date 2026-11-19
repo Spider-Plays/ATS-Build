@@ -15,5 +15,6 @@ export * from './templates.js';
 export { renderEmail } from './layout.js';
 export { renderBlocks } from './blocks.js';
 export { fillTemplate, renderWorkflowBodyHtml, renderWorkflowEmail, workflowBodyBlocks } from './workflow.js';
+export { interviewInvitePreviewDocument, renderInterviewInviteBody } from './interviewInvite.js';
 export { brandLockupHtml, getEmailBrandInlineAttachments, getStitchMarkPng, inlineBrandImagesAsDataUris } from './assets.js';
 export { ACCENTS, C as EMAIL_COLORS, FONT as EMAIL_FONT } from './tokens.js';

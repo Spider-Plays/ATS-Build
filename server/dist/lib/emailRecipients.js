@@ -88,10 +88,51 @@ export async function getVendorUserEmails(vendorId) {
     });
     return users;
 }
+/** Resolve a user stored as an id or a display name. */
+async function emailsForUserRef(ref) {
+    const value = (ref ?? '').trim();
+    if (!value)
+        return [];
+    const byId = await getUserEmailsByIds([value]);
+    if (byId.length)
+        return byId.map((u) => u.email);
+    const byName = await prisma.user.findMany({
+        where: { status: 'ACTIVE', name: { equals: value, mode: 'insensitive' } },
+        select: { email: true },
+    });
+    return byName.map((u) => u.email);
+}
 /** Role and tag chips. Vendor is only the portal users of the vendor this email is about. */
-export async function emailsForRoleSlots(slots, vendorId) {
+export async function emailsForRoleSlots(slots, contextOrVendorId) {
+    const ctx = contextOrVendorId && typeof contextOrVendorId === 'object' ? contextOrVendorId : { vendorId: contextOrVendorId ?? null };
+    const vendorId = ctx.vendorId;
     const wanted = new Set(slots);
     const emails = [];
+    if (wanted.has('admin'))
+        emails.push(...(await getUserEmailsByRoles(['ADMIN'])).map((user) => user.email));
+    if (wanted.has('recruiter') || wanted.has('hiring_manager') || wanted.has('account_manager')) {
+        const requirement = ctx.requirementId
+            ? await prisma.requirement.findUnique({
+                where: { id: ctx.requirementId },
+                select: { recruiters: true, hiringManager: true, accountManager: true },
+            })
+            : null;
+        if (wanted.has('recruiter') && requirement) {
+            let ids = [];
+            try {
+                const parsed = JSON.parse(requirement.recruiters || '[]');
+                ids = Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+            }
+            catch {
+                ids = [];
+            }
+            emails.push(...(await getUserEmailsByIds(ids)).map((user) => user.email));
+        }
+        if (wanted.has('hiring_manager'))
+            emails.push(...(await emailsForUserRef(ctx.hiringManager ?? requirement?.hiringManager)));
+        if (wanted.has('account_manager'))
+            emails.push(...(await emailsForUserRef(ctx.accountManager ?? requirement?.accountManager)));
+    }
     if (wanted.has('vendor') && vendorId) {
         const portalUsers = await prisma.user.findMany({
             where: { role: 'VENDOR', status: 'ACTIVE', vendorId },

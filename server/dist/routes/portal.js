@@ -9,7 +9,7 @@ import { mapCandidate, mapCandidateForPortal, mapInterview, mapOffer, mapRequire
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { logActivity } from '../services/activityLog.js';
 import { handleUploadResume } from '../middleware/uploadResume.js';
-import { buildCandidateResumePayload, extractResumeText, parseResumeFields, } from '../lib/resumeParse.js';
+import { buildCandidateResumePayload, extractResumeText, parseResumeFields, resumeReadErrorMessage, } from '../lib/resumeParse.js';
 import { getCatalogSkillNames } from '../lib/skillCatalog.js';
 import { buildCandidateSearchIndexFields } from '../lib/candidateFieldNormalize.js';
 import { isAllowedResumeFile, resolveResumeMime, saveResumeFile, } from '../lib/resumeStorage.js';
@@ -21,6 +21,8 @@ import { renderHtmlToPdf } from '../lib/offerPdf.js';
 import { httpUrlOptional } from '../lib/httpUrl.js';
 import { mapPortalPosition, portalPositionsWhere, portalRequirementVisible, } from '../lib/portalPositions.js';
 import { refreshRequirementHiringState, syncRequirementHiringState } from '../lib/hiring.js';
+import { messageOrRethrow } from '../lib/safeError.js';
+import { zCtc, zExperience, zLinkedinOptional, zNoticePeriod, zOrgName, zPersonName, zPhone } from '../lib/fieldValidation.js';
 const PORTAL_UPDATE_ACTIONS = [
     'APPLIED',
     'STATUS_CHANGED',
@@ -40,20 +42,20 @@ const PORTAL_UPDATE_LABELS = {
 const router = Router();
 router.use(requireAuth, requireActiveUser, requireRoles('CANDIDATE'));
 const profileBodySchema = z.object({
-    firstName: z.string().min(1),
-    lastName: z.string().min(1),
-    phone: z.string().min(1),
+    firstName: zPersonName('First name'),
+    lastName: zPersonName('Last name'),
+    phone: zPhone(),
     location: z.string().min(1),
-    totalExperience: z.string().min(1),
-    currentCompany: z.string().min(1),
-    currentCTC: z.string().min(1),
-    expectedCTC: z.string().min(1),
-    noticePeriod: z.string().min(1),
+    totalExperience: zExperience(),
+    currentCompany: zOrgName('Current company'),
+    currentCTC: zCtc('Current CTC'),
+    expectedCTC: zCtc('Expected CTC'),
+    noticePeriod: zNoticePeriod(),
     pan: z
         .string()
         .min(1)
         .refine((v) => /^[A-Z]{5}[0-9]{4}[A-Z]$/i.test(v.trim()), 'Invalid PAN'),
-    linkedIn: httpUrlOptional,
+    linkedIn: zLinkedinOptional(),
     portfolio: httpUrlOptional,
 });
 function profileStatusPayload(candidate) {
@@ -145,7 +147,7 @@ router.post('/parse-resume', resumeParseRateLimiter, handleUploadResume, async (
     }
     catch (err) {
         console.error('Portal resume parse failed:', err);
-        const message = err instanceof Error ? err.message : 'Could not parse resume';
+        const message = resumeReadErrorMessage(err);
         res.status(422).json({ error: message });
     }
 });
@@ -700,7 +702,7 @@ router.post('/offers/:id/accept', async (req, res) => {
         assertCanRespondToOffer(offer);
     }
     catch (e) {
-        return res.status(400).json({ error: e instanceof Error ? e.message : 'Cannot accept' });
+        return res.status(400).json({ error: messageOrRethrow(e, 'Cannot accept') });
     }
     const row = await prisma.offer.update({
         where: { id: offer.id },
@@ -738,7 +740,7 @@ router.post('/offers/:id/decline', async (req, res) => {
         assertCanRespondToOffer(offer);
     }
     catch (e) {
-        return res.status(400).json({ error: e instanceof Error ? e.message : 'Cannot decline' });
+        return res.status(400).json({ error: messageOrRethrow(e, 'Cannot decline') });
     }
     const row = await prisma.offer.update({
         where: { id: offer.id },

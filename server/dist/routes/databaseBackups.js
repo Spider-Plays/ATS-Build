@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { requireActiveUser, requireAuth } from '../middleware/auth.js';
 import { listDatabaseBackups, runDatabaseBackup } from '../lib/databaseBackup.js';
+import { env } from '../config/env.js';
+import { clientErrorMessage } from '../lib/safeError.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser);
 function requireDeveloper(req, res, next) {
@@ -33,7 +35,11 @@ router.post('/', requireDeveloper, async (_req, res) => {
         res.status(201).json({ backup, backups: listDatabaseBackups() });
     }
     catch (error) {
-        res.status(500).json({ error: error instanceof Error ? error.message : 'Backup failed' });
+        // pg_dump and file errors name the database host, user and folders: keep them in the server log.
+        console.error('[backup] manual backup failed:', error);
+        res.status(500).json({
+            error: env.isProduction ? 'Backup failed. See the API log for details.' : clientErrorMessage(error, 'Backup failed'),
+        });
     }
     finally {
         backupRunning = false;

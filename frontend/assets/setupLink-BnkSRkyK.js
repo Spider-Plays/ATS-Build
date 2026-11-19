@@ -1,0 +1,1 @@
+async function e(e){if(!e)return!1;try{return await navigator.clipboard.writeText(e),!0}catch{return!1}}var t=`The one-time set-password link was copied to your clipboard; send it to them directly.`;export{e as n,t};

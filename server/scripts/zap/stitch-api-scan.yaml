@@ -1,0 +1,61 @@
+# OWASP ZAP automation plan for the authenticated API scan (ZAP 2.17+).
+# Run against pre-prod only — the active scan creates and deletes records:
+#   set ZAP_TARGET=https://<pre-prod host>
+#   set ZAP_AUTH_HEADER_VALUE=Bearer <access token of a disposable DEVELOPER account>
+#   zap.bat -cmd -autorun server\scripts\zap\stitch-api-scan.yaml
+# ZAP adds ZAP_AUTH_HEADER_VALUE as the Authorization header on every request.
+env:
+  contexts:
+    - name: stitch-api
+      urls:
+        - ${ZAP_TARGET}
+      includePaths:
+        - ${ZAP_TARGET}/api/.*
+      excludePaths:
+        # Never fuzz account/session endpoints: they lock accounts and revoke the scan's own token.
+        - ${ZAP_TARGET}/api/auth/.*
+        - ${ZAP_TARGET}/api/mfa/.*
+  parameters:
+    failOnError: true
+    progressToStdout: true
+
+jobs:
+  # Verified false positives (security audit 27 Oct 2026). Filters are scoped to the exact
+  # rule, URL and parameter, so the same rule still reports anywhere else.
+  - type: alertFilter
+    alertFilters:
+      # Path Traversal (rule 6): ZAP sends the URL's last segment ("clients") as the catalog name and
+      # compares responses. `name` is only written to Postgres through Prisma; it never reaches the
+      # file system. Catalog names are also validated (server/src/lib/catalogRouteFactory.ts).
+      - ruleId: 6
+        newRisk: False Positive
+        url: .*/api/(clients|departments|skills)$
+        urlRegex: true
+        parameter: name
+
+  - type: openapi
+    parameters:
+      apiFile: ../../../docs/qa/openapi.yaml
+      targetUrl: ${ZAP_TARGET}
+      context: stitch-api
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 10
+
+  - type: activeScan
+    parameters:
+      context: stitch-api
+      maxScanDurationInMins: 120
+      threadPerHost: 4
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 10
+
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: ../../../docs/security
+      reportFile: ZAP-active-scan
+      reportTitle: Stitch ATS API scan

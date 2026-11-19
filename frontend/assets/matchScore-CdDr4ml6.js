@@ -1,0 +1,1 @@
+var e=`Not enough data`,t=`Not enough data — please update the resume to calculate the job match.`;function n(e){return typeof e==`number`&&e<0}function r(t){return n(t)?e:`${Math.round(t??0)}%`}export{n as i,e as n,r,t};

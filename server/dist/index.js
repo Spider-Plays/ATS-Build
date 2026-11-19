@@ -12,7 +12,7 @@ import { ensureBusinessRequirementTable } from './lib/ensureBusinessRequirementT
 import { ensureClientDealTable } from './lib/ensureClientDealTable.js';
 import { ensureRequirementAccountManagerColumn } from './lib/ensureRequirementAccountManagerColumn.js';
 import { ensureRequirementRequisitionColumns } from './lib/ensureRequirementRequisitionColumns.js';
-import { ensureInterviewScheduledByColumn } from './lib/ensureInterviewScheduledByColumn.js';
+import { ensureInterviewMeetingOptionColumns, ensureInterviewScheduledByColumn, } from './lib/ensureInterviewScheduledByColumn.js';
 import { ensureUserProfileColumns } from './lib/ensureUserProfileColumns.js';
 import { retireDevAccounts } from './lib/retireDevAccounts.js';
 import { ensureTaManagerRole } from './lib/ensureTaManagerRole.js';
@@ -29,6 +29,7 @@ import { startCandidateScreeningJob } from './lib/candidateStatuses.js';
 import { startReferralExpiryJob } from './lib/referralWorkflow.js';
 import { startDataRetentionJob } from './lib/dataRetention.js';
 import { ensureCandidateRetentionColumns } from './lib/ensureCandidateRetentionColumns.js';
+import { ensureInterviewOptionalAttendeeColumns, ensureProfileTransferTable } from './lib/ensureProfileTransferTable.js';
 import { startDatabaseBackupJob } from './lib/databaseBackup.js';
 import { startAppLogRolloverJob } from './lib/appLog.js';
 try {
@@ -40,6 +41,12 @@ catch (e) {
 }
 process.on('unhandledRejection', (reason) => {
     console.error('Unhandled rejection (API still running):', reason);
+});
+// A synchronous throw outside a request (timers, scheduled jobs) leaves the process in an unknown
+// state: record it, then exit so PM2 starts a clean process instead of dying without a log line.
+process.on('uncaughtException', (err) => {
+    console.error('Uncaught exception, exiting so the process manager restarts the API:', err);
+    process.exit(1);
 });
 async function prepareDatabase() {
     await prisma.$queryRaw `SELECT 1`;
@@ -59,7 +66,10 @@ async function prepareDatabase() {
     await ensureRequirementAccountManagerColumn();
     await ensureRequirementRequisitionColumns();
     await ensureInterviewScheduledByColumn();
+    await ensureInterviewMeetingOptionColumns();
     await ensureCandidateRetentionColumns();
+    await ensureProfileTransferTable();
+    await ensureInterviewOptionalAttendeeColumns();
     await ensureUserProfileColumns();
     await retireDevAccounts();
     await ensureChangeRequestTable();

@@ -206,8 +206,8 @@ async function main() {
   const rows = await loadRows()
   const users = await prisma.user.findMany({ select: { id: true, email: true, name: true, role: true, status: true } })
   const lookup = buildLookup(users)
-  const fallback = users.find((u) => u.role === 'SUPER_ADMIN' && u.status === 'ACTIVE')
-  if (!fallback) throw new Error('No active SUPER_ADMIN')
+  const fallback = users.find((u) => u.role === 'ADMIN' && u.status === 'ACTIVE')
+  if (!fallback) throw new Error('No active ADMIN')
 
   const existing = await prisma.requirement.findMany()
   const byCode = new Map(existing.filter((r) => r.jobCode).map((r) => [r.jobCode, r]))

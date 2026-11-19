@@ -12,3 +12,11 @@ describe('buildCandidateListWhere for portal roles', () => {
         });
     }
 });
+describe('buildCandidateListWhere for recruiters', () => {
+    // Every recruiter can view the whole pool; referrals in review stay hidden.
+    it('views every non-gated profile', async () => {
+        const where = await buildCandidateListWhere({ userId: 'recruiter-1', role: 'RECRUITER' });
+        assert.equal(JSON.stringify(where).includes('recruiter-1'), false);
+        assert.equal(JSON.stringify(where).includes('referralStage'), true);
+    });
+});

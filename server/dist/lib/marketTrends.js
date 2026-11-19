@@ -25,6 +25,9 @@ export function parseBands(raw) {
             return null;
         if (!Number.isFinite(minCtc) || !Number.isFinite(maxCtc))
             return null;
+        // CTC bands are in LPA: 0 to 100 (₹1 crore), and max must not be below min.
+        if (minCtc < 0 || maxCtc > 100 || maxCtc < minCtc)
+            return null;
         bands.push({ experience, minCtc, maxCtc });
     }
     return bands;

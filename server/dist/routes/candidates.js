@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { mapCandidate } from '../utils/mappers.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { logActivity } from '../services/activityLog.js';
-import { INTERNAL_ROLES, STAFF_MUTATE } from '../lib/roles.js';
+import { INTERNAL_ROLES, INTERVIEW_SCHEDULERS, STAFF_MUTATE, roleMatchesAllowed } from '../lib/roles.js';
 import { refreshRequirementHiringState, syncRequirementHiringState } from '../lib/hiring.js';
 import { eraseCandidateRecords } from '../lib/candidateErasure.js';
 import { isRequirementAcceptingCandidates, requirementApplicationsClosedMessage, } from '../lib/requirementHiring.js';
@@ -12,11 +12,11 @@ import { handleUploadResume } from '../middleware/uploadResume.js';
 import { deleteResumeFile, isAllowedResumeFile, resolveResumeMime, saveResumeFile, } from '../lib/resumeStorage.js';
 import { loadCandidateResume } from '../lib/candidateResume.js';
 import { DUPLICATE_CANDIDATE_EMAIL_MESSAGE, DUPLICATE_CANDIDATE_PAN_MESSAGE, findCandidateByEmail, findCandidateByPan, isValidPanFormat, } from '../lib/candidateDuplicate.js';
-import { buildCandidateResumePayload, extractResumeText, parseResumeFields, } from '../lib/resumeParse.js';
+import { buildCandidateResumePayload, extractResumeText, parseResumeFields, resumeReadErrorMessage, } from '../lib/resumeParse.js';
 import { getCatalogSkillNames, listSkillCatalog } from '../lib/skillCatalog.js';
 import { serializeSkills, parseSkillList } from '../lib/skills.js';
 import { computeMatchScore, computeCandidateRequirementMatch, loadCandidateResumeText, refreshStoredMatchScores, } from '../lib/profileMatching.js';
-import { assertCanMutateCandidate, assertCanViewCandidate, buildCandidateListWhere, CandidateAccessError, } from '../lib/candidateAccess.js';
+import { assertCanMutateCandidate, assertCanScheduleForCandidate, assertCanViewCandidate, buildCandidateListWhere, canManageAllInterviews, canViewCandidate, CandidateAccessError, } from '../lib/candidateAccess.js';
 import { assertCanAddCandidatesToRequirement, assertCanViewRequirement, RequirementAccessError, } from '../lib/requirementAccess.js';
 import { assertCanChangeCandidateStatus } from '../lib/candidateStagePermissions.js';
 import { buildRequirementTagUpdate, isCandidatePipelineStatus, repairLinkedCandidateStatuses, resolveCreateStatus, } from '../lib/candidateStatuses.js';
@@ -25,6 +25,9 @@ import { isEmailConfigured, sendJobDescriptionEmail } from '../services/email.js
 import { buildCandidateSearchIndexFields, parseCtcLakhs, } from '../lib/candidateFieldNormalize.js';
 import { CandidateSearchQueryError, executeCandidateSearch, parseCandidateSearchQuery, } from '../lib/candidateSearch.js';
 import { httpUrlOptional } from '../lib/httpUrl.js';
+import { messageOrRethrow } from '../lib/safeError.js';
+import { recordResumeAccess } from '../lib/resumeAccessAudit.js';
+import { candidateBodyError, fieldError, zCtc } from '../lib/fieldValidation.js';
 /** Profile links are rendered as clickable hrefs, so only http(s) (or scheme-less) values are stored. */
 function invalidProfileLink(body) {
     return [body.linkedIn, body.portfolio].some((v) => v != null && !(typeof v === 'string' && httpUrlOptional.safeParse(v).success));
@@ -221,7 +224,7 @@ router.post('/parse-resume', requireRoles(...STAFF_MUTATE), expensiveRateLimiter
     }
     catch (err) {
         console.error('Resume parse failed:', err);
-        const message = err instanceof Error ? err.message : 'Could not parse resume';
+        const message = resumeReadErrorMessage(err);
         res.status(422).json({ error: message });
     }
 });
@@ -280,6 +283,7 @@ router.get('/:id/resume', async (req, res) => {
         res.setHeader('Content-Type', loaded.mime);
         res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(loaded.fileName)}"`);
         res.send(loaded.buffer);
+        recordResumeAccess(req.auth, row.id).catch((err) => console.error('Resume access audit failed:', err));
     }
     catch (err) {
         if (err instanceof CandidateAccessError) {
@@ -370,7 +374,7 @@ router.post('/:id/resume', requireRoles(...STAFF_MUTATE), handleUploadResume, as
             return res.status(403).json({ error: err.message });
         }
         console.error('Resume upload failed:', err);
-        const message = err instanceof Error ? err.message : 'Failed to save resume';
+        const message = messageOrRethrow(err, 'Failed to save resume');
         res.status(500).json({ error: message });
     }
 });
@@ -476,13 +480,36 @@ router.get('/:id', async (req, res) => {
             })
             : null,
     ]);
-    res.json(mapCandidate(row, { requirement, recruiter, referrer }));
+    res.json({ ...mapCandidate(row, { requirement, recruiter, referrer }), viewerAccess: await candidateViewerAccess(req.auth, row.id) });
 });
+/**
+ * What this viewer may do on the profile. Every recruiter can open any profile, but editing stays
+ * with the owner and scheduling with the owner or TA Operation — the UI hides the rest.
+ */
+async function candidateViewerAccess(auth, candidateId) {
+    const staff = roleMatchesAllowed(auth.role, STAFF_MUTATE);
+    const canEdit = staff && (await canViewCandidate(auth, candidateId, { includeReferralReview: false, purpose: 'own' }));
+    const scheduler = roleMatchesAllowed(auth.role, INTERVIEW_SCHEDULERS) || (auth.tags ?? []).includes('ta_operation');
+    let canScheduleInterviews = false;
+    if (scheduler) {
+        try {
+            await assertCanScheduleForCandidate(auth, candidateId);
+            canScheduleInterviews = true;
+        }
+        catch {
+            canScheduleInterviews = false;
+        }
+    }
+    return { canEdit, canScheduleInterviews, canManageAllInterviews: await canManageAllInterviews(auth) };
+}
 router.post('/', requireRoles(...STAFF_MUTATE), async (req, res) => {
     const body = req.body;
     if (!body.email?.trim()) {
         return res.status(400).json({ error: 'Email is required' });
     }
+    const fieldMsg = candidateBodyError(body);
+    if (fieldMsg)
+        return res.status(400).json({ error: fieldMsg });
     if (invalidProfileLink(body)) {
         return res.status(400).json({ error: 'Enter a valid http(s) link' });
     }
@@ -626,24 +653,6 @@ router.post('/', requireRoles(...STAFF_MUTATE), async (req, res) => {
         where: { id: req.auth.userId },
         select: { name: true },
     });
-    const { queueWorkflow, requirementMailValues, sendWorkflowMail } = await import('../lib/workflowMail.js');
-    queueWorkflow((async () => {
-        const packed = row.requirementId ? await requirementMailValues(row.requirementId) : null;
-        await sendWorkflowMail({
-            key: 'candidateCreated',
-            context: {
-                requirementId: row.requirementId,
-                recruiterIds: [req.auth.userId],
-                values: {
-                    ...(packed?.values ?? {}),
-                    candidateName: row.name,
-                    candidateEmail: row.email ?? '',
-                    jobTitle: packed?.values.jobTitle || row.jobTitle || '',
-                    reqId: packed?.values.reqId || '',
-                },
-            },
-        });
-    })());
     notifyNewCandidate({
         id: row.id,
         name: row.name,
@@ -651,7 +660,7 @@ router.post('/', requireRoles(...STAFF_MUTATE), async (req, res) => {
         jobTitle: row.jobTitle,
         requirementId: row.requirementId,
         source: row.source,
-    }, { submittedBy: creator?.name });
+    }, { submittedBy: creator?.name, createdByUserId: req.auth.userId });
     if (row.requirementId) {
         await syncRequirementHiringState(row.requirementId, { notify: true });
     }
@@ -667,6 +676,9 @@ router.patch('/:id', requireRoles(...STAFF_MUTATE), async (req, res) => {
         const existing = await prisma.candidate.findUnique({ where: { id: req.params.id } });
         if (!existing)
             return res.status(404).json({ error: 'Not found' });
+        const fieldMsg = candidateBodyError(b, existing);
+        if (fieldMsg)
+            return res.status(400).json({ error: fieldMsg });
         if (b.email !== undefined) {
             const duplicate = await findCandidateByEmail(b.email, req.params.id);
             if (duplicate) {
@@ -927,7 +939,7 @@ router.patch('/:id/status', requireRoles(...STAFF_MUTATE), async (req, res) => {
         }
         catch (e) {
             return res.status(403).json({
-                error: e instanceof Error ? e.message : 'Cannot change status',
+                error: messageOrRethrow(e, 'Cannot change status'),
             });
         }
         const data = { status, updatedAt: new Date() };
@@ -940,6 +952,9 @@ router.patch('/:id/status', requireRoles(...STAFF_MUTATE), async (req, res) => {
             if (!expectedCTC || !milestone?.offerMonth || !milestone?.offerQuarter) {
                 return res.status(400).json({ error: 'Expected CTC, month, and quarter are required' });
             }
+            const ctcMsg = fieldError(zCtc('Expected CTC'), expectedCTC);
+            if (ctcMsg)
+                return res.status(400).json({ error: ctcMsg });
             if (!milestone.expectedJoiningDate) {
                 return res.status(400).json({ error: 'Expected joining date is required' });
             }
@@ -994,7 +1009,7 @@ router.patch('/:id/status', requireRoles(...STAFF_MUTATE), async (req, res) => {
         if (err instanceof CandidateAccessError) {
             return res.status(403).json({ error: err.message });
         }
-        const msg = err instanceof Error ? err.message : 'Failed to update status';
+        const msg = messageOrRethrow(err, 'Failed to update status');
         res.status(400).json({ error: msg });
     }
 });
@@ -1034,13 +1049,19 @@ router.post('/:id/send-jd', requireRoles(...STAFF_MUTATE), async (req, res) => {
         if (!isEmailConfigured()) {
             return res.status(503).json({ error: 'Email is not configured on this server.' });
         }
+        // Recruiter-added profiles have no portal login; only self-registered candidates
+        // (an active CANDIDATE account on this email) are pointed to the portal.
+        const portalUser = await prisma.user.findFirst({
+            where: { email: { equals: row.email.trim(), mode: 'insensitive' }, role: 'CANDIDATE', status: 'ACTIVE' },
+            select: { id: true },
+        });
         const emailResult = await sendJobDescriptionEmail({
             to: row.email,
             candidateName: row.name,
             jobTitle: requirement.title,
-            client: requirement.client,
             jobCode: requirement.jobCode,
             jobDescription,
+            hasPortalAccount: Boolean(portalUser),
         });
         if (!emailResult.sent) {
             const message = emailResult.reason === 'error' ? emailResult.message : 'Failed to send email';

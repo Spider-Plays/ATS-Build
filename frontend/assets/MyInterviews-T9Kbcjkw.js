@@ -1,0 +1,1 @@
+import e from"./Interviews-DBP4n0_4.js";import{t}from"./vendor-react-BsxQzjHC.js";var n=t(),r=`C:/ATS Source Code/src/pages/interviews/my/MyInterviews.tsx`,i=()=>(0,n.jsxDEV)(e,{mineOnly:!0},void 0,!1,{fileName:r,lineNumber:4,columnNumber:28},void 0);export{i as default};

@@ -17,7 +17,7 @@ function databaseUrlHost(url) {
         return null;
     }
 }
-dotenv.config({ path: envPath, override: !isProduction });
+dotenv.config({ path: envPath, override: !isProduction, quiet: true });
 /**
  * Generate JWT_SECRET / MFA_ENCRYPTION_KEY when blank and persist them to .env, so they survive
  * restarts (a lost MFA key forces every user to re-enrol; a new JWT secret signs everyone out).

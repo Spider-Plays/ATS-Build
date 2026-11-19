@@ -27,8 +27,8 @@ router.get('/', async (_req, res) => {
 router.post('/', requireRoles(...INTERNAL_ROLES), async (req, res) => {
     const body = z
         .object({
-        city: catalogText(2, 120, 'City'),
-        state: catalogText(0, 120, 'State').optional(),
+        city: catalogText(2, 50, 'City'),
+        state: catalogText(0, 50, 'State').optional(),
     })
         .parse(req.body);
     const city = formatCityName(body.city);

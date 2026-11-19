@@ -35,7 +35,7 @@ export function parseCtcLakhs(raw) {
     if (!raw?.trim())
         return null;
     // Clamp length before regex (ReDoS guard — see parseExperienceYears).
-    const s = raw.trim().slice(0, 100);
+    const s = raw.trim().slice(0, 100).replace(/(\d),(?=\d)/g, '$1');
     const match = s.match(/(\d+(?:\.\d+)?)/);
     if (!match)
         return null;

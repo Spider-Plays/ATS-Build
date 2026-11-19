@@ -9,7 +9,7 @@ import { DUPLICATE_CANDIDATE_EMAIL_MESSAGE, DUPLICATE_CANDIDATE_PAN_MESSAGE, fin
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { logActivity } from '../services/activityLog.js';
 import { handleUploadResume } from '../middleware/uploadResume.js';
-import { extractResumeText, parseResumeFields, buildCandidateResumePayload, } from '../lib/resumeParse.js';
+import { extractResumeText, parseResumeFields, buildCandidateResumePayload, resumeReadErrorMessage, } from '../lib/resumeParse.js';
 import { getCatalogSkillNames } from '../lib/skillCatalog.js';
 import { serializeSkills, parseSkillList, deserializeSkills } from '../lib/skills.js';
 import { computeMatchScore } from '../lib/profileMatching.js';
@@ -22,6 +22,7 @@ import { isRequirementAcceptingCandidates, requirementApplicationsClosedMessage,
 import { refreshRequirementHiringState, syncRequirementHiringState } from '../lib/hiring.js';
 import { getPortalOnboardingContext, mergeEvaluationPatch, mergeOnboardingPatch, notifyHrManagersSubmitted, computeScoring, parseOnboardingJson, parseEvaluationJson, validateOnboardingComplete, validateEvaluationComplete, } from './vendorOnboarding.js';
 import { mapVendorOnboarding, mapVendorOnboardingStatus } from '../utils/mapVendorOnboarding.js';
+import { zEmail, zCtc, zExperience, zLinkedinOptional, zNoticePeriod, zOrgName, zPersonName, zPhone } from '../lib/fieldValidation.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser, requireRoles('VENDOR'));
 async function getVendorForUser(userId) {
@@ -49,21 +50,21 @@ async function assertVendorOwnsCandidate(vendorId, candidateId) {
         throw new Error('Submission not found');
 }
 const vendorSubmitBodySchema = z.object({
-    firstName: z.string().min(1),
-    lastName: z.string().min(1),
-    email: z.string().email(),
-    phone: z.string().min(1),
+    firstName: zPersonName('First name'),
+    lastName: zPersonName('Last name'),
+    email: zEmail(),
+    phone: zPhone(),
     location: z.string().min(1),
     pan: z
         .string()
         .min(1)
         .refine((v) => /^[A-Z]{5}[0-9]{4}[A-Z]$/i.test(v.trim()), 'Invalid PAN'),
-    totalExperience: z.string().min(1),
-    currentCompany: z.string().min(1),
-    currentCTC: z.string().min(1),
-    expectedCTC: z.string().min(1),
-    noticePeriod: z.string().min(1),
-    linkedIn: httpUrlOptional,
+    totalExperience: zExperience(),
+    currentCompany: zOrgName('Current company'),
+    currentCTC: zCtc('Current CTC'),
+    expectedCTC: zCtc('Expected CTC'),
+    noticePeriod: zNoticePeriod(),
+    linkedIn: zLinkedinOptional(),
     portfolio: httpUrlOptional,
     primarySkills: z.array(z.string()).min(1),
     secondarySkills: z.array(z.string()).optional().default([]),
@@ -180,7 +181,7 @@ router.post('/parse-resume', resumeParseRateLimiter, handleUploadResume, async (
     }
     catch (err) {
         console.error('Vendor resume parse failed:', err);
-        const message = err instanceof Error ? err.message : 'Could not parse resume';
+        const message = resumeReadErrorMessage(err);
         res.status(422).json({ error: message });
     }
 });

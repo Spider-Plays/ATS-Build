@@ -1,0 +1,1 @@
+var e=`Only one client is allowed per requirement`;function t(e){let t=e.trim();return t?!/[,;|]/.test(t)&&!/\s+and\s+/i.test(t):!1}export{t as n,e as t};

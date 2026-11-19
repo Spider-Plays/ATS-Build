@@ -8,7 +8,7 @@ import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth
 import { logActivity } from '../services/activityLog.js';
 import { INTERNAL_ROLES, OFFER_EXEC_APPROVERS, OFFER_HR_APPROVERS, OFFER_ROLES, OFFER_VIEW_ROLES, } from '../lib/roles.js';
 import { isOfferEligibleStatus } from '../lib/candidateStatuses.js';
-import { assertCanViewCandidate, assertCanViewOffer, buildOfferListWhere, CandidateAccessError, } from '../lib/candidateAccess.js';
+import { assertCanMutateCandidate, assertCanViewCandidate, assertCanViewOffer, buildOfferListWhere, CandidateAccessError, } from '../lib/candidateAccess.js';
 import { sendOfferSentEmail } from '../services/email.js';
 import { notifyOfferApproved, notifyOfferPendingExecApproval, notifyOfferRejected, notifyOfferStatusChange, notifyOfferSubmittedForApproval, } from '../lib/emailDispatch.js';
 import { buildOfferApprovalRecord, parseOfferApprovalBody, assertApprovalCommentRequired, } from '../lib/offerApproval.js';
@@ -25,6 +25,8 @@ import { env } from '../config/env.js';
 import { renderHtmlToPdf } from '../lib/offerPdf.js';
 import { ensureCandidatePortalAccount } from '../lib/candidatePortalAccount.js';
 import { logTemporaryPassword } from '../lib/devPasswordLog.js';
+import { messageOrRethrow } from '../lib/safeError.js';
+import { CTC_MAX as OFFER_CTC_MAX, offerLetterError } from '../lib/fieldValidation.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser, requireRoles(...INTERNAL_ROLES));
 const requireOfferViewer = requireRoles(...OFFER_VIEW_ROLES, 'HUMAN_RESOURCE');
@@ -138,11 +140,18 @@ router.get('/:id', requireOfferViewer, async (req, res) => {
 });
 router.post('/', requireRoles(...OFFER_ROLES), async (req, res) => {
     const body = req.body;
+    const requestedCtc = Number(body.annualCtc ?? body.baseSalary);
+    if (body.annualCtc !== undefined || body.baseSalary !== undefined) {
+        if (!Number.isFinite(requestedCtc) || requestedCtc > OFFER_CTC_MAX) {
+            return res.status(400).json({ error: 'Annual CTC cannot be more than 1,00,00,000' });
+        }
+    }
     const candidate = await prisma.candidate.findUnique({ where: { id: body.candidateId } });
     if (!candidate)
         return res.status(400).json({ error: 'Candidate not found' });
     try {
-        await assertCanViewCandidate(req.auth, body.candidateId);
+        // Raising an offer is an owner action; viewing a co-worker's profile is not enough.
+        await assertCanMutateCandidate(req.auth, body.candidateId);
     }
     catch (err) {
         if (err instanceof CandidateAccessError) {
@@ -160,6 +169,12 @@ router.post('/', requireRoles(...OFFER_ROLES), async (req, res) => {
     });
     if (!requirement)
         return res.status(400).json({ error: 'Requirement not found' });
+    const letterMsg = offerLetterError(body.letterMeta);
+    if (letterMsg)
+        return res.status(400).json({ error: letterMsg });
+    if (body.bonus != null && body.bonus !== '' && Number(body.bonus) > requestedCtc) {
+        return res.status(400).json({ error: 'Variable pay cannot be more than the annual CTC' });
+    }
     const createdAt = new Date().toISOString();
     const approvalChain = body.approvalChain;
     if (approvalChain) {
@@ -225,7 +240,7 @@ router.patch('/:id', requireRoles(...OFFER_ROLES), async (req, res) => {
         assertCanEditOffer(req.auth, existing);
     }
     catch (e) {
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Not allowed' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Not allowed') });
     }
     const approvalChain = req.body.approvalChain;
     if (approvalChain) {
@@ -238,9 +253,22 @@ router.patch('/:id', requireRoles(...OFFER_ROLES), async (req, res) => {
         : req.body.baseSalary !== undefined
             ? Number(req.body.baseSalary)
             : getAnnualCtcFromOffer(existing);
+    if (!Number.isFinite(annualCtc) || annualCtc > OFFER_CTC_MAX) {
+        return res.status(400).json({ error: 'Annual CTC cannot be more than 1,00,00,000' });
+    }
     const letterMeta = req.body.letterMeta;
     const prevMeta = parseLetterMetaJson(existing.letterMetaJson);
     const mergedMeta = letterMeta ? { ...prevMeta, ...letterMeta } : prevMeta;
+    // Only re-check letter fields the request changes, so older offers can still be edited.
+    if (letterMeta) {
+        const changedMeta = Object.fromEntries(Object.entries(letterMeta).filter(([k, v]) => String(v ?? '') !== String(prevMeta[k] ?? '')));
+        const letterMsg = offerLetterError(changedMeta);
+        if (letterMsg)
+            return res.status(400).json({ error: letterMsg });
+    }
+    if (req.body.bonus != null && req.body.bonus !== '' && Number(req.body.bonus) > annualCtc) {
+        return res.status(400).json({ error: 'Variable pay cannot be more than the annual CTC' });
+    }
     const compConfig = await getCompensationConfig();
     const bonusUpdate = req.body.bonus !== undefined
         ? req.body.bonus == null || req.body.bonus === ''
@@ -294,7 +322,7 @@ router.post('/:id/submit', requireRoles(...OFFER_ROLES), async (req, res) => {
         assertCanSubmitOffer(req.auth, existing);
     }
     catch (e) {
-        return res.status(400).json({ error: e instanceof Error ? e.message : 'Cannot submit' });
+        return res.status(400).json({ error: messageOrRethrow(e, 'Cannot submit') });
     }
     if (usesApprovalChain(existing)) {
         const chain = parseApprovalChainJson(existing.approvalChainJson);
@@ -339,14 +367,14 @@ router.post('/:id/approve-hr', requireRoles(...OFFER_HR_APPROVERS), async (req, 
         assertCanApproveOfferHr(req.auth, existing, opts);
     }
     catch (e) {
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Not allowed' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Not allowed') });
     }
     let comment;
     try {
         comment = assertApprovalCommentRequired(opts);
     }
     catch (e) {
-        return res.status(400).json({ error: e instanceof Error ? e.message : 'Comment required' });
+        return res.status(400).json({ error: messageOrRethrow(e, 'Comment required') });
     }
     const nextStatus = nextStatusAfterHrApproval(existing);
     const record = buildOfferApprovalRecord('APPROVED', req.auth, 'HR', { ...opts, comment });
@@ -388,14 +416,14 @@ router.post('/:id/approve-exec', requireRoles(...OFFER_EXEC_APPROVERS), async (r
         assertCanApproveOfferExec(req.auth, existing, opts);
     }
     catch (e) {
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Not allowed' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Not allowed') });
     }
     let comment;
     try {
         comment = assertApprovalCommentRequired(opts);
     }
     catch (e) {
-        return res.status(400).json({ error: e instanceof Error ? e.message : 'Comment required' });
+        return res.status(400).json({ error: messageOrRethrow(e, 'Comment required') });
     }
     const record = buildOfferApprovalRecord('APPROVED', req.auth, 'EXEC', { ...opts, comment });
     const row = await prisma.offer.update({
@@ -432,7 +460,7 @@ router.post('/:id/approve-stage', requireRoles(...INTERNAL_ROLES), async (req, r
         if (e instanceof CandidateAccessError) {
             return res.status(403).json({ error: e.message });
         }
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Not allowed' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Not allowed') });
     }
     const opts = parseOfferApprovalBody(req.body);
     let comment;
@@ -440,7 +468,7 @@ router.post('/:id/approve-stage', requireRoles(...INTERNAL_ROLES), async (req, r
         comment = assertApprovalCommentRequired(opts);
     }
     catch (e) {
-        return res.status(400).json({ error: e instanceof Error ? e.message : 'Comment required' });
+        return res.status(400).json({ error: messageOrRethrow(e, 'Comment required') });
     }
     const stage = getCurrentStage(existing);
     const stageLabel = stage?.label ?? 'Approval';
@@ -490,7 +518,7 @@ router.post('/:id/reject', requireRoles(...OFFER_HR_APPROVERS, ...OFFER_EXEC_APP
             if (e instanceof CandidateAccessError) {
                 return res.status(403).json({ error: e.message });
             }
-            return res.status(403).json({ error: e instanceof Error ? e.message : 'Not allowed' });
+            return res.status(403).json({ error: messageOrRethrow(e, 'Not allowed') });
         }
         const stage = getCurrentStage(existing);
         const stageLabel = stage?.label ?? 'Approval';
@@ -528,7 +556,7 @@ router.post('/:id/reject', requireRoles(...OFFER_HR_APPROVERS, ...OFFER_EXEC_APP
         }
     }
     catch (e) {
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Not allowed' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Not allowed') });
     }
     const record = buildOfferApprovalRecord('REJECTED', req.auth, step, opts);
     const row = await prisma.offer.update({
@@ -634,7 +662,7 @@ router.post('/:id/send', requireRoles(...OFFER_ROLES), async (req, res) => {
         assertCanSendOffer(existing);
     }
     catch (e) {
-        return res.status(400).json({ error: e instanceof Error ? e.message : 'Cannot send' });
+        return res.status(400).json({ error: messageOrRethrow(e, 'Cannot send') });
     }
     const ctx = await loadOfferLetterContext(existing.id);
     if (!ctx)

@@ -8,19 +8,20 @@ import { DUPLICATE_CANDIDATE_EMAIL_MESSAGE, DUPLICATE_CANDIDATE_PAN_MESSAGE, fin
 import { requireAuth, requireActiveUser } from '../middleware/auth.js';
 import { logActivity } from '../services/activityLog.js';
 import { handleUploadResume } from '../middleware/uploadResume.js';
-import { extractResumeText, parseResumeFields, buildCandidateResumePayload, } from '../lib/resumeParse.js';
+import { extractResumeText, parseResumeFields, buildCandidateResumePayload, resumeReadErrorMessage, } from '../lib/resumeParse.js';
 import { getCatalogSkillNames } from '../lib/skillCatalog.js';
 import { serializeSkills, parseSkillList, deserializeSkills } from '../lib/skills.js';
 import { computeMatchScore } from '../lib/profileMatching.js';
 import { isAllowedResumeFile, resolveResumeMime, saveResumeFile, } from '../lib/resumeStorage.js';
 import { isReferralPortalRole } from '../lib/referralPortalRoles.js';
 import { ensureUserReferralCode } from '../lib/referralCode.js';
-import { notifyReferralSubmitted } from '../lib/emailDispatch.js';
+import { env } from '../config/env.js';
 import { candidateExperienceYears, referralBonusForExperience, referralValidUntil, sendReferralMail, } from '../lib/referralWorkflow.js';
 import { buildCandidateSearchIndexFields } from '../lib/candidateFieldNormalize.js';
 import { referralRequirementVisible } from '../lib/portalPositions.js';
 import { isRequirementAcceptingCandidates, requirementApplicationsClosedMessage, } from '../lib/requirementHiring.js';
 import { refreshRequirementHiringState } from '../lib/hiring.js';
+import { zEmail, zCtc, zExperience, zLinkedinOptional, zNoticePeriod, zOrgName, zPersonName, zPhone } from '../lib/fieldValidation.js';
 const router = Router();
 function requireReferralPortalAccess(req, res, next) {
     if (!req.auth)
@@ -108,21 +109,21 @@ function bonusCounts(c) {
     return c.referralBonusAmount ?? referralBonusForExperience(candidateExperienceYears(c)) ?? 0;
 }
 const referralSubmitBodySchema = z.object({
-    firstName: z.string().min(1),
-    lastName: z.string().min(1),
-    email: z.string().email(),
-    phone: z.string().min(1),
+    firstName: zPersonName('First name'),
+    lastName: zPersonName('Last name'),
+    email: zEmail(),
+    phone: zPhone(),
     location: z.string().min(1),
     pan: z
         .string()
         .min(1)
         .refine((v) => /^[A-Z]{5}[0-9]{4}[A-Z]$/i.test(v.trim()), 'Invalid PAN'),
-    totalExperience: z.string().min(1),
-    currentCompany: z.string().min(1),
-    currentCTC: z.string().min(1),
-    expectedCTC: z.string().min(1),
-    noticePeriod: z.string().min(1),
-    linkedIn: httpUrlOptional,
+    totalExperience: zExperience(),
+    currentCompany: zOrgName('Current company'),
+    currentCTC: zCtc('Current CTC'),
+    expectedCTC: zCtc('Expected CTC'),
+    noticePeriod: zNoticePeriod(),
+    linkedIn: zLinkedinOptional(),
     portfolio: httpUrlOptional,
     primarySkills: z.array(z.string()).min(1),
     secondarySkills: z.array(z.string()).optional().default([]),
@@ -384,7 +385,7 @@ router.post('/parse-resume', resumeParseRateLimiter, handleUploadResume, async (
     }
     catch (err) {
         console.error('Referral resume parse failed:', err);
-        const message = err instanceof Error ? err.message : 'Could not parse resume';
+        const message = resumeReadErrorMessage(err);
         res.status(422).json({ error: message });
     }
 });
@@ -572,7 +573,7 @@ async function createReferral(req, res, requirement) {
             referrerCode,
         },
     });
-    notifyReferralSubmitted({ name: row.name, email: row.email, jobTitle: row.jobTitle }, { email: user.email, name: user.name }, { title: roleTitle, jobCode: requirement?.jobCode ?? null });
+    sendReferralMail('referralReceived', row, { portalUrl: `${env.clientOrigin.replace(/\/$/, '')}/referral-portal/dashboard` });
     sendReferralMail('referralSubmitted', row);
     res.status(201).json({
         ...mapCandidate(row, { requirement }),

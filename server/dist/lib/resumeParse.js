@@ -2,9 +2,24 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isAllowedResumeFile, resolveResumeMime } from './resumeStorage.js';
 import { extractSkillsFromText } from './skills.js';
+/**
+ * A resume could not be read for a reason the uploader can act on. Its message is written for
+ * end users and is safe to return; any other error from parsing is internal and must not be.
+ */
+export class ResumeReadError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'ResumeReadError';
+    }
+}
+const UNREADABLE_RESUME = 'Could not read this file. Try saving it again as a simple PDF or DOCX.';
+/** The message to show an uploader: our own ResumeReadError text, otherwise a fixed one. */
+export function resumeReadErrorMessage(err) {
+    return err instanceof ResumeReadError ? err.message : UNREADABLE_RESUME;
+}
 export async function extractResumeText(buffer, mime, filename) {
     if (!isAllowedResumeFile(mime, filename)) {
-        throw new Error('Only PDF, DOC, and DOCX files are allowed');
+        throw new ResumeReadError('Only PDF, DOC, and DOCX files are allowed');
     }
     const resolved = resolveResumeMime(mime, filename);
     const lower = filename.toLowerCase();
@@ -17,7 +32,7 @@ export async function extractResumeText(buffer, mime, filename) {
         assertDocxWithinLimits(buffer);
         return extractInWorker(buffer, 'docx');
     }
-    throw new Error('Auto-fill works with PDF and DOCX. Save Word files as DOCX or PDF and try again.');
+    throw new ResumeReadError('Auto-fill works with PDF and DOCX. Save Word files as DOCX or PDF and try again.');
 }
 /** Parsing an uploaded file may not take longer than this or use more memory than this. */
 const PARSE_TIMEOUT_MS = 15_000;
@@ -50,16 +65,25 @@ function extractInWorker(buffer, kind) {
                 child.kill();
             fn();
         };
-        const timer = setTimeout(() => finish(() => reject(new Error('This file took too long to read. Try saving it again as a simple PDF or DOCX.'))), PARSE_TIMEOUT_MS);
-        child.once('message', (msg) => finish(() => (msg.ok ? resolve(msg.text ?? '') : reject(new Error(msg.error || 'Could not read this file')))));
-        child.once('error', (err) => finish(() => reject(new Error(`Could not read this file: ${err.message}`))));
-        child.once('exit', () => finish(() => reject(new Error('Could not read this file'))));
+        const timer = setTimeout(() => finish(() => reject(new ResumeReadError('This file took too long to read. Try saving it again as a simple PDF or DOCX.'))), PARSE_TIMEOUT_MS);
+        // The worker's error text comes from the PDF/DOCX libraries: log it, but give the uploader a fixed message.
+        child.once('message', (msg) => finish(() => {
+            if (msg.ok)
+                return resolve(msg.text ?? '');
+            console.error('[resume] parse failed:', msg.error);
+            reject(new ResumeReadError(UNREADABLE_RESUME));
+        }));
+        child.once('error', (err) => finish(() => {
+            console.error('[resume] parse worker failed:', err);
+            reject(new ResumeReadError(UNREADABLE_RESUME));
+        }));
+        child.once('exit', () => finish(() => reject(new ResumeReadError(UNREADABLE_RESUME))));
         child.send({ buffer: new Uint8Array(buffer), kind });
     });
 }
 /** Reads the zip central directory and rejects archives that are too large once expanded. */
 function assertDocxWithinLimits(buffer) {
-    const tooLarge = new Error('This DOCX is too large to read. Save it as PDF and try again.');
+    const tooLarge = new ResumeReadError('This DOCX is too large to read. Save it as PDF and try again.');
     // End-of-central-directory record: signature 0x06054b50, within the last 64 KB + 22 bytes.
     let eocd = -1;
     for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65_557); i--) {
@@ -69,7 +93,7 @@ function assertDocxWithinLimits(buffer) {
         }
     }
     if (eocd < 0)
-        throw new Error('This file is not a valid DOCX document');
+        throw new ResumeReadError('This file is not a valid DOCX document');
     const entries = buffer.readUInt16LE(eocd + 10);
     let offset = buffer.readUInt32LE(eocd + 16);
     if (entries > DOCX_MAX_ENTRIES)
@@ -77,7 +101,7 @@ function assertDocxWithinLimits(buffer) {
     let total = 0;
     for (let n = 0; n < entries; n++) {
         if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) {
-            throw new Error('This file is not a valid DOCX document');
+            throw new ResumeReadError('This file is not a valid DOCX document');
         }
         total += buffer.readUInt32LE(offset + 24);
         if (total > DOCX_MAX_UNCOMPRESSED_BYTES)

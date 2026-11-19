@@ -4,6 +4,7 @@ import { requireActiveUser, requireAuth, requireRoles } from '../middleware/auth
 import { getOpenRequisitionReportRecipients, saveOpenRequisitionReportRecipients, } from '../lib/openRequisitionReportRecipients.js';
 import { runOpenRequisitionReport } from '../lib/emailDispatch.js';
 import { logActivity } from '../services/activityLog.js';
+import { messageOrRethrow } from '../lib/safeError.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser, requireRoles('ADMIN'));
 const bodySchema = z.object({
@@ -24,7 +25,12 @@ router.put('/recipients', async (req, res) => {
             action: 'OPEN_REQUISITION_REPORT_RECIPIENTS_UPDATED',
             performedBy: req.auth.userId,
             performerRole: req.auth.role,
-            details: recipients,
+            // Counts only: recipient addresses stay in the setting, not in the audit trail.
+            details: {
+                toCount: recipients.to.length,
+                ccCount: recipients.cc.length,
+                bccCount: recipients.bcc.length,
+            },
         });
         res.json(recipients);
     }
@@ -32,7 +38,7 @@ router.put('/recipients', async (req, res) => {
         if (error instanceof ZodError) {
             return res.status(400).json({ error: 'Enter valid email addresses' });
         }
-        const message = error instanceof Error ? error.message : 'Could not save recipients';
+        const message = messageOrRethrow(error, 'Could not save recipients');
         if (message === 'Choose at least one To recipient') {
             return res.status(400).json({ error: message });
         }

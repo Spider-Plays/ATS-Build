@@ -1,5 +1,25 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-export const prisma = new PrismaClient();
+import { PrismaPg } from '@prisma/adapter-pg';
+/**
+ * Prisma 7 talks to Postgres through the node-postgres driver adapter.
+ * node-postgres ignores Prisma's `?schema=` URL parameter, so it is applied explicitly: to the
+ * adapter (generated queries) and to search_path (raw SQL), matching Prisma 6 behaviour.
+ */
+export function createPrismaClient(databaseUrl = process.env.DATABASE_URL ?? '') {
+    if (!databaseUrl)
+        throw new Error('DATABASE_URL is not set');
+    const url = new URL(databaseUrl);
+    const schema = url.searchParams.get('schema') || undefined;
+    url.searchParams.delete('schema');
+    const adapter = new PrismaPg({
+        connectionString: url.toString(),
+        // Prisma 6 gave up connecting after 5s; node-postgres would otherwise wait indefinitely.
+        connectionTimeoutMillis: 5_000,
+        ...(schema && schema !== 'public' ? { options: `-c search_path="${schema.replace(/"/g, '""')}"` } : {}),
+    }, schema ? { schema } : undefined);
+    return new PrismaClient({ adapter });
+}
+export const prisma = createPrismaClient();
 /** Ensures generated client matches schema (new models require db:generate + API restart). */
 export function assertPrismaClientModels() {
     const client = prisma;

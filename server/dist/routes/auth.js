@@ -288,9 +288,11 @@ router.post('/google', authRateLimiter, async (req, res, next) => {
         catch {
             return res.status(401).json({ error: 'Google sign-in failed. Please try again.' });
         }
+        // Link by Google identity, or by verified email only for candidate accounts — a staff/admin
+        // email is never matched through the candidate sign-in path (mirrors the Microsoft handler).
         let user = await prisma.user.findFirst({
             where: {
-                OR: [{ googleId: profile.googleId }, { email: profile.email }],
+                OR: [{ googleId: profile.googleId }, { email: profile.email, role: 'CANDIDATE' }],
             },
         });
         if (user) {

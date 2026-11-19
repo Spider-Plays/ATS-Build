@@ -1,0 +1,1 @@
+var e=`Stitch ATS`,t=`Stitch`,n=`Creating Impact`;function r(t=e){return`© ${new Date().getFullYear()} ${t} | All Rights Reserved`}export{r as i,n,t as r,e as t};

@@ -2,18 +2,20 @@
  * Renders every email with sample data so designs can be reviewed in a browser.
  *   npm run email:preview   →   open server/.cache/email-preview/index.html
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inlineBrandImagesAsDataUris } from './assets.js';
 import { samples } from './samples.js';
 const outDir = join(process.cwd(), '.cache', 'email-preview');
-rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
+// Clear the files, not the folder: on Windows the folder cannot be removed while it is being served.
+for (const file of readdirSync(outDir))
+    rmSync(join(outDir, file), { recursive: true, force: true });
 for (const sample of samples) {
     writeFileSync(join(outDir, `${sample.id}.html`), inlineBrandImagesAsDataUris(sample.email.html));
 }
 const esc = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const groups = ['Candidate', 'Vendor', 'Referral', 'Staff', 'Workflow'];
+const groups = ['Candidate', 'Vendor', 'Staff', 'Workflow'];
 const nav = groups
     .map((group) => `<h2>${group}</h2>${samples
     .filter((s) => s.group === group)
@@ -35,11 +37,11 @@ writeFileSync(join(outDir, 'index.html'), `<!DOCTYPE html>
   header b { flex: 1; font-size: 14px; } header button { border: 1px solid #CBCFD7; background: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
   header button[aria-pressed="true"] { background: #1452A3; border-color: #1452A3; color: #fff; }
   .stage { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 20px; }
-  iframe { border: 1px solid #E4E8EE; border-radius: 12px; background: #fff; width: 680px; height: 100%; min-height: 900px; }
+  iframe { border: 1px solid #E4E8EE; border-radius: 12px; background: #fff; width: 100%; height: 100%; min-height: 900px; transition: width .2s; }
 </style></head>
 <body>
 <nav><h1>Stitch ATS emails</h1><p>${samples.length} emails · generated ${new Date().toLocaleString()}</p>${nav}</nav>
-<main><header><b id="subject"></b><button data-w="680" aria-pressed="true">Desktop</button><button data-w="390">Mobile</button></header>
+<main><header><b id="subject"></b><button data-w="100%" aria-pressed="true">Desktop</button><button data-w="390px">Mobile</button></header>
 <div class="stage"><iframe id="frame" title="Email preview"></iframe></div></main>
 <script>
   const frame = document.getElementById('frame')
@@ -51,7 +53,7 @@ writeFileSync(join(outDir, 'index.html'), `<!DOCTYPE html>
   document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => pick(b)))
   document.querySelectorAll('header button').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('header button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
-    frame.style.width = b.dataset.w + 'px'
+    frame.style.width = b.dataset.w
   }))
   pick(document.querySelector('nav button'))
 </script>

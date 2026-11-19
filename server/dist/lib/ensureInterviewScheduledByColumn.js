@@ -1,4 +1,13 @@
 import { prisma } from './prisma.js';
+/** Adds the Teams meeting option columns when the schema push was not applied yet. */
+export async function ensureInterviewMeetingOptionColumns() {
+    await prisma.$executeRawUnsafe(`
+    ALTER TABLE "Interview" ADD COLUMN IF NOT EXISTS "recordAutomatically" BOOLEAN NOT NULL DEFAULT false
+  `);
+    await prisma.$executeRawUnsafe(`
+    ALTER TABLE "Interview" ADD COLUMN IF NOT EXISTS "allowEveryoneToPresent" BOOLEAN NOT NULL DEFAULT false
+  `);
+}
 /** Adds Interview.scheduledBy when schema migration was not applied yet. */
 export async function ensureInterviewScheduledByColumn() {
     await prisma.$executeRawUnsafe(`

@@ -85,6 +85,20 @@ export const env = {
     mfaEncryptionKey: resolveMfaEncryptionKey(),
     /** MFA is always enforced except on a local dev machine (ATS_ENV=local) that sets MFA_ENFORCED=false. */
     mfaEnforced: isProduction || !isLocalDev || process.env.MFA_ENFORCED?.trim().toLowerCase() !== 'false',
+    /**
+     * Fixed 6-digit MFA code accepted only for seeded demo accounts (demo.*@ats.igsglobal.co).
+     * TEMPORARY: also honoured in production for full-app testing. Remove DEMO_MFA_CODE from the
+     * server .env (and restart) to switch it off.
+     */
+    demoMfaCode: (() => {
+        const code = process.env.DEMO_MFA_CODE?.trim();
+        if (!code)
+            return null;
+        if (!/^\d{6}$/.test(code))
+            throw new Error('DEMO_MFA_CODE must be 6 digits.');
+        console.warn('[mfa] DEMO_MFA_CODE is set — demo accounts accept a static MFA code.');
+        return code;
+    })(),
     clientOrigin: resolveClientOrigin(clientOrigins),
     clientOrigins,
     resendApiKey: resolveResendApiKey(),
@@ -96,6 +110,11 @@ export const env = {
         .map((address) => address.trim())
         .filter(Boolean),
     offerExecApprovalThreshold: Number(process.env.OFFER_EXEC_APPROVAL_THRESHOLD) || 2500000,
+    /** Days a candidate profile stays locked to its recruiter before others may request it (default 90). */
+    profileLockDays: (() => {
+        const days = Math.floor(Number(process.env.PROFILE_LOCK_DAYS));
+        return Number.isFinite(days) && days >= 0 ? days : 90;
+    })(),
     m365: m365Config,
     /** Groq API key for the staff ATS assistant (optional — structured fallback when unset). */
     groqApiKey: process.env.GROQ_API_KEY?.trim() || '',

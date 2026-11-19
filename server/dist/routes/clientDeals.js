@@ -9,6 +9,7 @@ import { clientDealStagePercentage, businessStagePercentage, isClientDealStageKe
 import { syncClientDealEngagementFromRequirements } from '../lib/syncClientDealEngagement.js';
 import { confirmLinkedRequirementsOnSowSigned } from '../lib/confirmLinkedRequirementsOnSowSigned.js';
 import { parseBusinessStageHistory } from '../lib/businessRequirementStageHistory.js';
+import { messageOrRethrow } from '../lib/safeError.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser);
 function parseStageHistory(raw) {
@@ -68,7 +69,7 @@ router.post('/', requireRoles(...BUSINESS_MUTATE_ROLES), async (req, res) => {
     }
     catch (e) {
         return res.status(400).json({
-            error: e instanceof Error ? e.message : 'Invalid client',
+            error: messageOrRethrow(e, 'Invalid client'),
         });
     }
     const accountManager = typeof body.accountManager === 'string' && body.accountManager.trim()
@@ -323,7 +324,7 @@ router.patch('/:id/sow-signed', requireRoles(...BUSINESS_MUTATE_ROLES), async (r
         });
     }
     catch (err) {
-        const message = err instanceof Error ? err.message : 'Could not sign SOW';
+        const message = messageOrRethrow(err, 'Could not sign SOW');
         const status = message === 'Not found' ? 404 : 400;
         return res.status(status).json({ error: message });
     }

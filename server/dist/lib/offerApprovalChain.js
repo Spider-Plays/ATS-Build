@@ -1,3 +1,4 @@
+import { fieldError, zStageLabel } from './fieldValidation.js';
 export const OFFER_APPROVER_ELIGIBLE_ROLES = [
     'HR_HEAD',
     'TA_MANAGER',
@@ -60,6 +61,9 @@ export function validateApprovalChain(chain) {
         if (!stage.label.trim()) {
             return 'Each approval stage must have a label';
         }
+        const labelMsg = fieldError(zStageLabel('Approval stage label'), stage.label);
+        if (labelMsg)
+            return labelMsg;
         if (!stage.approverIds.length) {
             return `${stage.label} must have at least one approver`;
         }

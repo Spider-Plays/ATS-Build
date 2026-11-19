@@ -242,7 +242,12 @@ router.post('/', async (req, res) => {
                 context: {
                     requirementId: interview.requirementId,
                     recruiterIds: packed.recruiterIds,
-                    values: { ...packed.values, candidateName: candidate?.name ?? '', feedbackBody: feedbackText },
+                    values: {
+                        ...packed.values,
+                        candidateName: candidate?.name ?? '',
+                        feedbackBody: feedbackText,
+                        candidateStatus: statusAdvance ? `${statusAdvance.previousStatus} → ${statusAdvance.newStatus}`.replace(/_/g, ' ') : 'Unchanged',
+                    },
                 },
                 attachments: [
                     {

@@ -1,4 +1,3 @@
-import { env } from '../../config/env.js';
 import { m365Config } from './config.js';
 import { getGraphAccessToken, isM365EmailConfigured } from './client.js';
 export function calendarOrganizerEmail() {
@@ -83,6 +82,23 @@ function buildEventPayload(input) {
         ...(input.createTeamsMeeting ? { isOnlineMeeting: true, onlineMeetingProvider: 'teamsForBusiness' } : {}),
     };
 }
+/**
+ * Graph onlineMeeting fields for the scheduler's choices, matching Teams "Meeting options":
+ * - "Record and transcribe automatically" → recordAutomatically, with recording and
+ *   transcription allowed so Teams starts both when the meeting begins.
+ * - "Who can present: Everyone" → allowedPresenters 'everyone'. Unticked keeps presenting to
+ *   people in the organization, so the candidate cannot share their screen unless allowed.
+ */
+function teamsMeetingOptionFields(options) {
+    return {
+        recordAutomatically: options.recordAutomatically,
+        ...(options.recordAutomatically ? { allowRecording: true, allowTranscription: true } : {}),
+        allowedPresenters: options.allowEveryoneToPresent ? 'everyone' : 'organization',
+    };
+}
+export function isTeamsJoinUrl(url) {
+    return !!url && /teams\.(microsoft|live)\.com/i.test(url);
+}
 export async function createTeamsOnlineMeeting(input) {
     if (!isM365CalendarEnabled())
         return { ok: false, message: 'Calendar is not configured' };
@@ -94,6 +110,7 @@ export async function createTeamsOnlineMeeting(input) {
             startDateTime: input.start.toISOString(),
             endDateTime: input.end.toISOString(),
             lobbyBypassSettings: { scope: 'everyone' },
+            ...(input.options ? teamsMeetingOptionFields(input.options) : {}),
         }),
     });
     if (!result.ok) {
@@ -103,6 +120,39 @@ export async function createTeamsOnlineMeeting(input) {
     if (!joinUrl)
         return { ok: false, message: 'Graph online meeting returned no joinWebUrl' };
     return { ok: true, joinUrl };
+}
+/**
+ * Applies recording / presenter options to an existing Teams meeting (e.g. one hosted by a calendar
+ * event, where Graph gives no way to set them at creation). The meeting is found by its join link
+ * in each candidate organizer's mailbox. Needs the same Teams application access policy as
+ * standalone onlineMeetings; tenant meeting policies (recording allowed) still apply on top.
+ */
+export async function applyTeamsMeetingOptions(joinUrl, organizers, options) {
+    if (!isM365CalendarEnabled())
+        return { ok: false, message: 'Calendar is not configured' };
+    const filter = encodeURIComponent(`JoinWebUrl eq '${joinUrl.replace(/'/g, "''")}'`);
+    const errors = [];
+    for (const organizer of [...new Set(organizers.filter(Boolean))]) {
+        const base = `/users/${encodeURIComponent(organizer)}/onlineMeetings`;
+        const found = await graphRequest(`${base}?$filter=${filter}`, { method: 'GET' });
+        if (!found.ok) {
+            errors.push(`${organizer}: find failed (${found.status}) ${found.text.slice(0, 200)}`);
+            continue;
+        }
+        const meetingId = found.json.value?.[0]?.id;
+        if (!meetingId) {
+            errors.push(`${organizer}: meeting not found`);
+            continue;
+        }
+        const patched = await graphRequest(`${base}/${encodeURIComponent(meetingId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(teamsMeetingOptionFields(options)),
+        });
+        if (patched.ok)
+            return { ok: true };
+        errors.push(`${organizer}: update failed (${patched.status}) ${patched.text.slice(0, 200)}`);
+    }
+    return { ok: false, message: `Teams meeting options not applied — ${errors.join('; ')}` };
 }
 export async function createM365InterviewEvent(input, organizer = calendarOrganizerEmail()) {
     if (!isM365CalendarEnabled())
@@ -149,13 +199,48 @@ export async function updateM365InterviewEvent(eventId, input, organizer = calen
         meetingLink: payload.onlineMeeting?.joinUrl ?? input.meetingLink,
     };
 }
+/**
+ * Attaches inline images (the email logo) to an event so `cid:` references in its body render.
+ * Attachments already on the event (matched by content id) are not added twice. Done before
+ * attendees are added, so it never causes an extra update email.
+ */
+export async function addM365EventInlineImages(eventId, images, organizer = calendarOrganizerEmail()) {
+    if (!isM365CalendarEnabled())
+        return { ok: false, message: 'Calendar is not configured' };
+    if (images.length === 0)
+        return { ok: true };
+    const base = `/users/${encodeURIComponent(organizer)}/events/${encodeURIComponent(eventId)}/attachments`;
+    const existing = await graphRequest(`${base}?$select=id,name`, { method: 'GET' });
+    if (!existing.ok)
+        return { ok: false, message: `Graph list attachments failed (${existing.status}): ${existing.text.slice(0, 320)}` };
+    const names = new Set((existing.json.value ?? []).map((a) => a.name));
+    for (const image of images) {
+        if (names.has(image.filename))
+            continue;
+        const result = await graphRequest(base, {
+            method: 'POST',
+            body: JSON.stringify({
+                '@odata.type': '#microsoft.graph.fileAttachment',
+                name: image.filename,
+                contentType: image.contentType,
+                contentBytes: image.content.toString('base64'),
+                contentId: image.cid,
+                isInline: true,
+            }),
+        });
+        if (!result.ok)
+            return { ok: false, message: `Graph add attachment failed (${result.status}): ${result.text.slice(0, 320)}` };
+    }
+    return { ok: true };
+}
 export async function cancelM365InterviewEvent(eventId, organizer = calendarOrganizerEmail()) {
     if (!isM365CalendarEnabled())
         return { ok: false, reason: 'not_configured' };
     const result = await graphRequest(`/users/${encodeURIComponent(organizer)}/events/${encodeURIComponent(eventId)}/cancel`, {
         method: 'POST',
         body: JSON.stringify({
-            comment: `Interview cancelled via ${env.appName}.`,
+            // Plain text only (Graph limitation); the designed cancellation email follows separately.
+            comment: 'This interview has been cancelled and removed from your calendar.',
         }),
     });
     if (!result.ok) {

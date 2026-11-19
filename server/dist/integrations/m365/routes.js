@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { sendHtmlEmail } from '../../services/email.js';
+import { m365TestEmail } from '../../email-templates/templates.js';
 import { requireIntegrationApiKey } from './auth.js';
 import { getM365ConfigStatus, getM365SetupGuide, testM365Connection, } from './client.js';
 const router = Router();
@@ -34,19 +35,13 @@ router.post('/test-email', async (req, res) => {
     if (!parsed.success) {
         return res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
     }
-    const subject = parsed.data.subject ?? `${env.appName} — Microsoft 365 test email`;
+    const test = m365TestEmail();
     const result = await sendHtmlEmail({
         kind: 'm365Test',
         vars: { appName: env.appName },
         to: parsed.data.to,
-        subject,
-        html: `
-      <div style="font-family: Inter, system-ui, sans-serif; max-width: 520px; margin: 0 auto; color: #1a2b3c;">
-        <h1 style="font-size: 22px;">Microsoft 365 connected</h1>
-        <p>This is a test message from <strong>${env.appName}</strong>.</p>
-        <p>If you received this email, your Azure app registration and sender mailbox are configured correctly.</p>
-      </div>
-    `,
+        subject: parsed.data.subject ?? test.subject,
+        html: test.html,
     });
     if (!result.sent) {
         const status = result.reason === 'not_configured' ? 503 : result.reason === 'disabled' ? 403 : 400;

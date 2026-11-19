@@ -13,8 +13,7 @@ import '../../config/loadEnv.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { PrismaClient } from '@prisma/client';
-import { prisma } from '../../lib/prisma.js';
+import { createPrismaClient, prisma } from '../../lib/prisma.js';
 import { isProtectedStitchEmail } from '../../lib/legacyImport/ensureStitchUser.js';
 import { RESUME_UPLOAD_DIR } from '../../lib/resumeStorage.js';
 import { ident, lit } from './exportSql.js';
@@ -94,7 +93,7 @@ export async function runExport(argv = []) {
     const snap = snapPath
         ? JSON.parse(fs.readFileSync(path.resolve(snapPath), 'utf8'))
         : null;
-    const baseline = baselineUrl ? new PrismaClient({ datasourceUrl: baselineUrl }) : null;
+    const baseline = baselineUrl ? createPrismaClient(baselineUrl) : null;
     const out = path.resolve(arg(argv, '--out') ?? path.join(DEFAULT_DIR(), 'delta-update-live.sql'));
     const resumesOut = path.resolve(arg(argv, '--resumes-out') ?? path.join(DEFAULT_DIR(), 'delta-resumes-for-server'));
     const changed = {};

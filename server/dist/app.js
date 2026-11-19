@@ -1,5 +1,4 @@
 import express from 'express';
-import 'express-async-errors';
 import cors from 'cors';
 import helmet from 'helmet';
 import { Prisma } from '@prisma/client';
@@ -39,6 +38,7 @@ import assistantRoutes from './routes/assistant.js';
 import reportRoutes from './routes/reports.js';
 import marketTrendsRoutes from './routes/marketTrends.js';
 import notificationRoutes from './routes/notifications.js';
+import profileRequestRoutes from './routes/profileRequests.js';
 import privacyRoutes from './routes/privacy.js';
 import featureFlagsRoutes from './routes/featureFlags.js';
 import emailToggleRoutes from './routes/emailToggles.js';
@@ -46,6 +46,8 @@ import databaseBackupRoutes from './routes/databaseBackups.js';
 import pagePublicationRoutes from './routes/pagePublication.js';
 import openRequisitionReportRoutes from './routes/openRequisitionReport.js';
 import { appLogMiddleware } from './lib/appLog.js';
+import { errorForLog } from './lib/safeError.js';
+import { enforceTextLimits } from './middleware/textLimits.js';
 export const app = express();
 // The reverse proxy (nginx on this host, or the local Vite proxy) connects over loopback and sets
 // X-Forwarded-For. Trust that header only from a loopback peer: if the API is ever reached
@@ -67,8 +69,8 @@ const devOrigins = env.isProduction ? PRODUCTION_ORIGINS : [
     ...PRODUCTION_ORIGINS,
     'http://localhost:3000',
     'http://127.0.0.1:3000',
-    'http://localhost:3001',
-    'http://127.0.0.1:3001',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
     'http://localhost:3002',
     'http://127.0.0.1:3002',
     'http://localhost:3003',
@@ -88,17 +90,34 @@ function isAllowedOrigin(origin) {
         return true;
     return false;
 }
-app.use(cors({
-    origin(origin, callback) {
-        if (!origin)
-            return callback(null, true);
-        if (isAllowedOrigin(origin))
-            return callback(null, true);
-        callback(null, false);
-    },
-    credentials: true,
+// Same-origin requests (SPA and API on one host behind nginx) need no CORS headers, so none are sent.
+// Only an allowlisted *other* origin gets Access-Control-Allow-Origin + credentials.
+function isSameOrigin(origin, host) {
+    if (!host)
+        return false;
+    try {
+        return new URL(origin).host.toLowerCase() === host.toLowerCase();
+    }
+    catch {
+        return false;
+    }
+}
+app.use(cors((req, callback) => {
+    const origin = req.headers.origin;
+    if (!origin || isSameOrigin(origin, req.headers.host))
+        return callback(null, { origin: false });
+    callback(null, { origin: isAllowedOrigin(origin), credentials: true });
 }));
 app.use(express.json({ limit: '1mb' }));
+// Express 5 leaves req.body undefined when a request has no parsable body (Express 4 defaulted it to {}).
+// Keep the old guarantee so handlers that destructure req.body on bodyless requests do not throw.
+// Async handler errors reach the error middleware natively in Express 5 (no express-async-errors).
+app.use((req, _res, next) => {
+    if (req.body === undefined)
+        req.body = {};
+    next();
+});
+app.use('/api', enforceTextLimits);
 // API responses carry personal data; never let browsers or proxies keep them. Routes may override.
 app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -159,6 +178,7 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/market-trends', marketTrendsRoutes);
 app.use('/api/privacy', privacyRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/profile-requests', profileRequestRoutes);
 app.use('/api/feature-flags', featureFlagsRoutes);
 app.use('/api/email-toggles', emailToggleRoutes);
 app.use('/api/database-backups', databaseBackupRoutes);
@@ -175,7 +195,12 @@ app.use((err, _req, res, _next) => {
         return res.status(400).json({ error: 'Malformed request body' });
     if (bodyErrorType === 'entity.too.large')
         return res.status(413).json({ error: 'Request body too large' });
-    console.error(err);
+    if (err instanceof Error && err.name === 'ZodError') {
+        const issue = err.issues?.[0];
+        const field = issue?.path?.length ? String(issue.path[issue.path.length - 1]) : '';
+        return res.status(400).json({ error: issue?.message ?? 'Invalid input', field: field || undefined });
+    }
+    console.error(errorForLog(err));
     const prismaConnCodes = new Set(['P1000', 'P1001', 'P1002', 'P1008', 'P1011', 'P1017']);
     if (err instanceof Prisma.PrismaClientInitializationError ||
         (err instanceof Prisma.PrismaClientKnownRequestError &&

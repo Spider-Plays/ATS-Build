@@ -39,7 +39,7 @@ function parseSkillBody(body) {
     const bands = parseBands(b.bands);
     if (!bands) {
         return {
-            error: `bands must include exactly ${EXPERIENCE_BANDS.length} experience bands with minCtc/maxCtc`,
+            error: `bands must include exactly ${EXPERIENCE_BANDS.length} experience bands, each 0–100 LPA with max ≥ min`,
         };
     }
     const sortOrder = b.sortOrder == null ? undefined : Number(b.sortOrder);
@@ -94,8 +94,11 @@ router.put('/locations', requireMarketTrendsPage, requireMarketDataEdit, async (
         const multiplier = Number(item.multiplier);
         if (!location)
             return res.status(400).json({ error: `Location name required at index ${i}` });
-        if (!Number.isFinite(multiplier) || multiplier <= 0) {
-            return res.status(400).json({ error: `Multiplier must be > 0 at index ${i}` });
+        if (location.length > 50 || !/^[A-Za-z]+(?: [A-Za-z]+)*$/.test(location)) {
+            return res.status(400).json({ error: `Location "${location.slice(0, 50)}" can contain letters only (max 50)` });
+        }
+        if (!Number.isFinite(multiplier) || multiplier < 0.1 || multiplier > 5) {
+            return res.status(400).json({ error: `Multiplier must be between 0.1 and 5 at index ${i}` });
         }
         const sortOrder = item.sortOrder;
         rows.push({

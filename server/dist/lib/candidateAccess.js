@@ -52,6 +52,12 @@ export const EXTERNAL_ROLES = new Set(['CANDIDATE', 'VENDOR', 'EMPLOYEE']);
 export async function buildCandidateListWhere(auth, opts = {}) {
     if (EXTERNAL_ROLES.has(auth.role))
         return { id: { in: ['__none__'] } };
+    if (auth.role === 'RECRUITER' && opts.purpose !== 'own') {
+        // Open book: referrals still in review stay hidden unless this recruiter is on them.
+        if (!opts.includeReferralReview)
+            return REFERRAL_VISIBLE_WHERE;
+        return { OR: [REFERRAL_VISIBLE_WHERE, await referralReviewScope(auth)] };
+    }
     const scoped = await buildScopedCandidateWhere(auth);
     if (!opts.includeReferralReview) {
         return isEmptyWhere(scoped) ? REFERRAL_VISIBLE_WHERE : { AND: [scoped, REFERRAL_VISIBLE_WHERE] };
@@ -100,7 +106,7 @@ async function buildScopedCandidateWhere(auth) {
  */
 export async function buildCandidateMatchPoolWhere(auth, requirementId) {
     const listWhere = await buildCandidateListWhere(auth);
-    if (hasOrgWideAccess(auth.role) || EXTERNAL_ROLES.has(auth.role)) {
+    if (hasOrgWideAccess(auth.role) || EXTERNAL_ROLES.has(auth.role) || auth.role === 'RECRUITER') {
         return listWhere;
     }
     const requirement = await prisma.requirement.findUnique({
@@ -149,13 +155,50 @@ export async function assertCanViewCandidate(auth, candidateId) {
 }
 /** Referrals in review are changed only through the referral review actions. */
 export async function assertCanMutateCandidate(auth, candidateId) {
-    const ok = await canViewCandidate(auth, candidateId, { includeReferralReview: false });
+    const ok = await canViewCandidate(auth, candidateId, { includeReferralReview: false, purpose: 'own' });
     if (!ok) {
         throw new CandidateAccessError('Not allowed to change this candidate');
     }
 }
+async function authTags(auth) {
+    if (auth.tags)
+        return auth.tags;
+    const user = await prisma.user.findUnique({ where: { id: auth.userId }, select: { permissions: true } });
+    return parseFeatureTags(user?.permissions);
+}
+/** TA Operation tag holders (and org-wide roles) schedule and manage interviews for anyone's candidates. */
+export async function canManageAllInterviews(auth) {
+    if (hasOrgWideAccess(auth.role))
+        return true;
+    return (await authTags(auth)).includes('ta_operation');
+}
+/**
+ * Scheduling an interview: TA Operation may schedule for any candidate they can see (e.g. covering a
+ * recruiter on leave); every other scheduler only for candidates they own.
+ */
+export async function assertCanScheduleForCandidate(auth, candidateId) {
+    if (await canManageAllInterviews(auth)) {
+        if (await canViewCandidate(auth, candidateId, { includeReferralReview: false }))
+            return;
+        throw new CandidateAccessError('Not allowed to schedule interviews for this candidate');
+    }
+    if (!(await canViewCandidate(auth, candidateId, { includeReferralReview: false, purpose: 'own' }))) {
+        throw new CandidateAccessError('You can only schedule interviews for your own candidates');
+    }
+}
+/**
+ * Narrow at the database first: only non-cancelled interviews whose interviewerIds JSON text
+ * contains this userId, instead of loading every interview. The JSON parse below is still the
+ * authoritative membership check (a unique cuid cannot be a coincidental substring, but the
+ * exact array match stays as defence).
+ */
+const interviewerScopeWhere = (userId) => ({
+    status: { not: 'CANCELLED' },
+    interviewerIds: { contains: userId },
+});
 export async function candidateIdsForInterviewer(userId) {
     const interviews = await prisma.interview.findMany({
+        where: interviewerScopeWhere(userId),
         select: { candidateId: true, interviewerIds: true, status: true },
     });
     const ids = new Set();
@@ -170,6 +213,7 @@ export async function candidateIdsForInterviewer(userId) {
 }
 export async function interviewIdsForInterviewer(userId) {
     const interviews = await prisma.interview.findMany({
+        where: interviewerScopeWhere(userId),
         select: { id: true, interviewerIds: true, status: true },
     });
     const ids = [];
@@ -188,18 +232,42 @@ async function assignedInterviewWhere(userId) {
 }
 /**
  * Dashboard calendar and interview lists:
- * - Org-wide (admin, developer, admin, HR head, TA Manager): every interview.
- * - Recruiter: scheduled by them or assigned to them.
+ * - Org-wide (admin, developer, HR head, TA Manager) and TA Operation tag holders: every interview.
+ * - Recruiter: interviews they organised, plus ones TA Operation organised on their own candidates
+ *   (cover while they were away) — and ones they sit on as a panelist.
  * - Everyone else (finance head, hiring manager, account manager, interviewer): assigned only.
  */
 export async function buildInterviewListWhere(auth) {
-    if (hasOrgWideAccess(auth.role))
+    if (await canManageAllInterviews(auth))
         return {};
     const assigned = await assignedInterviewWhere(auth.userId);
     if (auth.role === 'RECRUITER') {
-        return { OR: [{ scheduledBy: auth.userId }, assigned] };
+        const own = await prisma.candidate.findMany({ where: { createdBy: auth.userId }, select: { id: true } });
+        const clauses = [{ scheduledBy: auth.userId }, assigned];
+        if (own.length > 0)
+            clauses.push({ candidateId: { in: own.map((c) => c.id) } });
+        return { OR: clauses };
     }
     return assigned;
+}
+/**
+ * Rescheduling / cancelling: TA Operation (and org-wide roles) on any interview; a recruiter on
+ * interviews they organised or that are for their own candidates.
+ */
+export async function assertCanManageInterview(auth, interviewId) {
+    const row = await prisma.interview.findUnique({
+        where: { id: interviewId },
+        select: { id: true, scheduledBy: true, candidateId: true },
+    });
+    if (!row)
+        throw new CandidateAccessError('Interview not found');
+    if (await canManageAllInterviews(auth))
+        return;
+    if (row.scheduledBy === auth.userId)
+        return;
+    if (await canViewCandidate(auth, row.candidateId, { includeReferralReview: false, purpose: 'own' }))
+        return;
+    throw new CandidateAccessError('Only the organiser or TA Operation can change this interview');
 }
 export async function canViewInterview(auth, interviewId) {
     const where = await buildInterviewListWhere(auth);
@@ -219,7 +287,8 @@ export async function assertCanViewInterview(auth, interviewId) {
 export async function buildOfferListWhere(auth) {
     if (hasOrgWideAccess(auth.role))
         return {};
-    const candidateWhere = await buildCandidateListWhere(auth);
+    // Offers stay with the owning recruiter even though every recruiter can view the profile.
+    const candidateWhere = await buildCandidateListWhere(auth, { purpose: 'own' });
     const candidates = await prisma.candidate.findMany({
         where: candidateWhere,
         select: { id: true },

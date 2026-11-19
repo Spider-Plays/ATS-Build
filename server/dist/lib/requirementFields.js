@@ -16,6 +16,15 @@ export const REQUIREMENT_FOR_OPTIONS = [
     'CONTRACT_CONVERSION',
     'INTERN_CONVERSION',
 ];
+/** "Requirement for" values that require an existing employee's name (stored in replacementEmployeeName). */
+const REQUIREMENT_FOR_EMPLOYEE_LABELS = {
+    REPLACEMENT: 'Employee being replaced',
+    CONTRACT_CONVERSION: 'Employee being converted (contract)',
+    INTERN_CONVERSION: 'Employee being converted (intern)',
+};
+function requirementForNeedsEmployee(value) {
+    return typeof value === 'string' && value in REQUIREMENT_FOR_EMPLOYEE_LABELS;
+}
 export const HIRE_CATEGORIES = ['LATERAL', 'FRESHER', 'CONSULTANT', 'CONTRACT'];
 const EMPLOYMENT_CHANNEL_LABELS = {
     EXTERNAL: 'External',
@@ -223,8 +232,8 @@ export function parseOptionalString(value, maxLen) {
         return null;
     return s.slice(0, maxLen);
 }
-/** Whole-number CTC stored as a digit string. Allows a full amount such as 2400000 (₹24,00,000). */
-const SALARY_BAND_MAX = 999_999_999;
+/** Whole-number CTC stored as a digit string, ₹1 to ₹1,00,00,000 (same cap as candidate CTC). */
+const SALARY_BAND_MAX = 1_00_00_000;
 function parseSalaryAmountDigits(raw) {
     let s = raw
         .replace(/₹/g, '')
@@ -257,7 +266,7 @@ function parseOptionalSalaryLpa(value) {
 function parseRequiredSalaryLpa(value, label) {
     const s = parseOptionalSalaryLpa(value);
     if (!s) {
-        throw new RequirementFieldError(`${label} must be a whole number from 1 to 99,99,99,999`);
+        throw new RequirementFieldError(`${label} must be a whole number from 1 to 1,00,00,000`);
     }
     return s;
 }
@@ -287,11 +296,21 @@ function validateExperienceRange(min, max) {
         throw new RequirementFieldError('Maximum experience must be greater than or equal to minimum');
     }
 }
-function parseRequiredInt(value, label, max = 50) {
-    const n = parseOptionalInt(value, max);
-    if (n === null)
+/** Experience in years: 0–30, whole numbers. */
+const EXPERIENCE_YEARS_MAX = 30;
+function parseRequiredInt(value, label, max = EXPERIENCE_YEARS_MAX) {
+    if (value === '' || value === null || value === undefined)
         throw new RequirementFieldError(`${label} is required`);
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > max) {
+        throw new RequirementFieldError(`${label} must be a whole number from 0 to ${max}`);
+    }
     return n;
+}
+function parseOptionalYears(value, label) {
+    if (value === '' || value === null || value === undefined)
+        return null;
+    return parseRequiredInt(value, label);
 }
 function parseRequiredEnum(value, allowed, label) {
     const v = parseOptionalEnum(value, allowed);
@@ -348,8 +367,8 @@ export function pickRequirementExtrasForCreate(body) {
     const workMode = parseRequiredEnum(body.workMode, WORK_MODES, 'Work mode');
     const isRemote = false;
     const requirementFor = parseRequiredEnum(body.requirementFor, REQUIREMENT_FOR_OPTIONS, 'Requirement for');
-    const replacementEmployeeName = requirementFor === 'REPLACEMENT'
-        ? parseRequiredString(body.replacementEmployeeName, 'Employee being replaced', 200)
+    const replacementEmployeeName = requirementForNeedsEmployee(requirementFor)
+        ? parseRequiredString(body.replacementEmployeeName, REQUIREMENT_FOR_EMPLOYEE_LABELS[requirementFor], 200)
         : parseOptionalString(body.replacementEmployeeName, 200);
     const education = parseEducationList(body.education);
     if (education.length === 0) {
@@ -399,10 +418,10 @@ export function pickRequirementExtrasPatch(body) {
     const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
     if (has('experienceMinYears') || has('experienceMaxYears')) {
         const experienceMinYears = has('experienceMinYears')
-            ? parseOptionalInt(body.experienceMinYears)
+            ? parseOptionalYears(body.experienceMinYears, 'Minimum experience')
             : undefined;
         const experienceMaxYears = has('experienceMaxYears')
-            ? parseOptionalInt(body.experienceMaxYears)
+            ? parseOptionalYears(body.experienceMaxYears, 'Maximum experience')
             : undefined;
         if (has('experienceMinYears'))
             out.experienceMinYears = experienceMinYears;
@@ -512,11 +531,15 @@ export function pickRequirementExtrasPatch(body) {
             isRemote: has('isRemote') ? Boolean(body.isRemote) : undefined,
         });
     }
-    if ((out.requirementFor === 'REPLACEMENT' ||
-        (has('requirementFor') && body.requirementFor === 'REPLACEMENT')) &&
+    const effectiveRequirementFor = typeof out.requirementFor === 'string'
+        ? out.requirementFor
+        : has('requirementFor') && typeof body.requirementFor === 'string'
+            ? body.requirementFor
+            : undefined;
+    if (requirementForNeedsEmployee(effectiveRequirementFor) &&
         has('replacementEmployeeName') &&
         !out.replacementEmployeeName) {
-        throw new RequirementFieldError('Employee being replaced is required for Replacement');
+        throw new RequirementFieldError(`${REQUIREMENT_FOR_EMPLOYEE_LABELS[effectiveRequirementFor]} is required`);
     }
     return out;
 }
@@ -533,7 +556,7 @@ const requirementBasicsPatchSchema = z.object({
     department: z.string().trim().max(200).optional(),
     hiringManager: z.string().trim().max(200).optional(),
     accountManager: z.string().trim().max(200).optional(),
-    openings: z.coerce.number().int().min(1).max(10000).optional(),
+    openings: z.coerce.number().int().min(1).max(999, 'Openings cannot be more than 999').optional(),
     priority: optionalText(50),
     location: optionalText(200),
     locationCity: optionalText(200),

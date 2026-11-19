@@ -1,0 +1,1 @@
+function e(e){let t=e?.trim();if(!t)return;let n=t.replace(/[\u0000- ]/g,``);if(/^https?:\/\//i.test(n))return t;if(!(/^[a-z][a-z0-9+.-]*:/i.test(n)||n.startsWith(`//`)))return`https://${t}`}export{e as t};

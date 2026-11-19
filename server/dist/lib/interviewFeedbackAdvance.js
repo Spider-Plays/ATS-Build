@@ -164,7 +164,7 @@ export async function advanceCandidateAfterInterviewFeedback(opts) {
         jobTitle: updated.jobTitle,
         requirementId: updated.requirementId,
         referredByUserId: updated.referredByUserId,
-    }, previousStatus);
+    }, previousStatus, { fromFeedback: true });
     const requirementId = interview.requirementId ?? updated.requirementId;
     if (requirementId) {
         await syncRequirementHiringState(requirementId, { notify: true });

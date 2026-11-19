@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma.js';
-import { emailBrandLockupHtml } from './emailBrandAssets.js';
+import { brandLockupHtml } from '../email-templates/assets.js';
+import { ACCENTS } from '../email-templates/tokens.js';
 import { computeRequirementAgingDays } from './requirementAging.js';
 export const OPEN_REQ_STAGE_COLUMNS = [
     'Sourcing',
@@ -432,7 +433,7 @@ export function renderOpenRequisitionReportHtml(report) {
         <table cellpadding="0" cellspacing="0" border="0" role="presentation" width="0" style="width:auto;border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;">
           <tr>
             <td bgcolor="${BRAND.primary}" style="background:${BRAND.primary};padding:28px 32px;border-radius:16px 16px 0 0;">
-              ${emailBrandLockupHtml({ subtitle: 'Creating Impact' })}
+              ${brandLockupHtml(ACCENTS.staff, { onDark: true })}
               <p style="margin:22px 0 0;font-size:28px;font-weight:800;letter-spacing:-0.03em;color:#ffffff;font-family:${FONT};">Open requisition status</p>
               <p style="margin:8px 0 0;font-size:14px;line-height:1.5;color:#dbeafe;font-family:${FONT};">Hello — here is the current picture of active requisitions. On hold and closed roles are not included. ${escapeHtml(generated)}.</p>
             </td>

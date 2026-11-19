@@ -3,7 +3,8 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { mapUser } from '../utils/mappers.js';
+import { mapUser, mapUserDirectoryEntry } from '../utils/mappers.js';
+import { canManageUsers } from '../lib/orgAccess.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { generateTempPassword } from '../lib/password.js';
 import { sanitizeFeatureTags } from '../lib/userTags.js';
@@ -17,6 +18,7 @@ import { sendInviteEmail } from '../services/email.js';
 import { EMAIL_NOT_CONFIGURED_DEV_HINT, EMAIL_NOT_CONFIGURED_WARNING } from '../lib/safeError.js';
 import { bumpTokenVersionAndRevoke } from '../lib/sessionTokens.js';
 import { listLoginHistory } from '../lib/recordLogin.js';
+import { SHORT_NAME_MAX, fieldError, zDesignation, zEmail, zPersonName, zPhone } from '../lib/fieldValidation.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser);
 const staffRoles = [
@@ -72,16 +74,17 @@ async function requireDeveloperForAdminTarget(req, res, next) {
 router.get('/', requireRoles('ADMIN', 'HR_HEAD', 'TA_MANAGER', 'RECRUITER', 'HIRING_MANAGER', 'ACCOUNT_MANAGER', 'INTERVIEWER'), async (req, res) => {
     const listWhere = await buildUserListWhere(req.auth);
     const users = await prisma.user.findMany({ where: listWhere, orderBy: { createdAt: 'desc' } });
-    res.json(users.map(mapUser));
+    // Only user administrators see colleagues' contact details and sign-in security state.
+    res.json(users.map(canManageUsers(req.auth.role) ? mapUser : mapUserDirectoryEntry));
 });
 router.post('/', requireRoles('ADMIN'), async (req, res) => {
     const body = z
         .object({
-        email: z.string().email(),
-        name: z.string().min(1, 'Name is required'),
+        email: zEmail(),
+        name: zPersonName('Name', SHORT_NAME_MAX),
         role: z.enum(staffRoles),
         department: z.string().max(120).optional(),
-        phoneNumber: z.string().max(40).optional(),
+        phoneNumber: z.union([z.literal(''), zPhone()]).optional(),
         address: z.string().max(500).optional(),
         /** Only when no invite email is sent: the admin hands this to the member in person. */
         temporaryPassword: newPasswordSchema.optional(),
@@ -158,8 +161,8 @@ router.post('/', requireRoles('ADMIN'), async (req, res) => {
 router.post('/me/complete-profile', async (req, res) => {
     const body = z
         .object({
-        phoneNumber: z.string().trim().min(7, 'Enter a valid phone number').max(40),
-        designation: z.string().trim().min(2, 'Enter your designation').max(120),
+        phoneNumber: zPhone(),
+        designation: zDesignation(),
     })
         .parse(req.body);
     const user = await prisma.user.update({
@@ -187,6 +190,16 @@ router.patch('/me', async (req, res) => {
             .or(z.literal('')),
     })
         .parse(req.body);
+    // Name / phone are re-checked only when they change, so older profiles can still be saved.
+    const me = await prisma.user.findUnique({ where: { id: req.auth.userId }, select: { name: true, phoneNumber: true } });
+    const meError = (body.name !== undefined && body.name.trim() !== (me?.name ?? '').trim()
+        ? fieldError(zPersonName('Name', SHORT_NAME_MAX), body.name)
+        : null) ??
+        (body.phoneNumber && body.phoneNumber.trim() !== (me?.phoneNumber ?? '').trim()
+            ? fieldError(zPhone(), body.phoneNumber)
+            : null);
+    if (meError)
+        return res.status(400).json({ error: meError });
     const user = await prisma.user.update({
         where: { id: req.auth.userId },
         data: {
@@ -233,6 +246,21 @@ router.patch('/:id', requireRoles('ADMIN'), requireManageableTarget, async (req,
     const existing = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!existing)
         return res.status(404).json({ error: 'User not found' });
+    const profileError = (body.name !== undefined && body.name.trim() !== existing.name.trim()
+        ? fieldError(zPersonName('Name', SHORT_NAME_MAX), body.name)
+        : null) ??
+        (body.email !== undefined && body.email.toLowerCase().trim() !== existing.email
+            ? fieldError(zEmail(), body.email)
+            : null) ??
+        (body.phoneNumber && body.phoneNumber.trim() !== (existing.phoneNumber ?? '').trim()
+            ? fieldError(zPhone(), body.phoneNumber)
+            : null) ??
+        // "Designation" on the user detail screen is stored in the address column.
+        (body.address && body.address.trim() !== (existing.address ?? '').trim()
+            ? fieldError(zDesignation(), body.address)
+            : null);
+    if (profileError)
+        return res.status(400).json({ error: profileError });
     let nextEmail;
     if (body.email !== undefined) {
         nextEmail = body.email.toLowerCase().trim();

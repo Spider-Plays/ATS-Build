@@ -26,6 +26,7 @@ export function hasResumeSignature(buffer, filename) {
     return false;
 }
 export function handleUploadResume(req, res, next) {
+    // Generic over route params so Express 5 can still infer req.params from the route path.
     uploadResume.single('resume')(req, res, (err) => {
         if (!err) {
             if (req.file && !hasResumeSignature(req.file.buffer, req.file.originalname)) {
@@ -34,7 +35,7 @@ export function handleUploadResume(req, res, next) {
             return next();
         }
         if (err && typeof err === 'object' && 'code' in err && err.code === 'LIMIT_FILE_SIZE') {
-            return res.status(400).json({ error: 'File too large (max 5 MB)' });
+            return res.status(400).json({ error: 'File size is more than 5 MB' });
         }
         return res.status(400).json({
             error: err instanceof Error ? err.message : 'Invalid file upload',

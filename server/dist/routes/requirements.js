@@ -19,7 +19,7 @@ import { parseRequirementClientInput, resolveClientFromCatalog, } from '../lib/c
 import { isRequirementAcceptingCandidates, requirementApplicationsClosedMessage } from '../lib/requirementHiring.js';
 import { refreshRequirementHiringState, syncRequirementHiringState } from '../lib/hiring.js';
 import { assertCanAddCandidatesToRequirement, assertCanEditRequirement, assertCanViewRequirement, buildRequirementListWhere, RequirementAccessError, } from '../lib/requirementAccess.js';
-import { assertCanViewCandidate, buildCandidateListWhere, buildCandidateMatchPoolWhere, CandidateAccessError, } from '../lib/candidateAccess.js';
+import { assertCanMutateCandidate, assertCanViewCandidate, buildCandidateListWhere, buildCandidateMatchPoolWhere, CandidateAccessError, } from '../lib/candidateAccess.js';
 import { buildRequirementTagUpdate } from '../lib/candidateStatuses.js';
 import { notifyCandidateStatusChange, notifyVendorAssignment } from '../lib/emailDispatch.js';
 import { hasOrgWideAccess } from '../lib/orgAccess.js';
@@ -29,6 +29,8 @@ import { parseJobDescriptionSkills } from '../lib/jdParse.js';
 import { extractSkillsWithGroq } from '../lib/groqJd.js';
 import { formatUpdatedDetails, queueWorkflow, requirementMailValues, sendWorkflowMail } from '../lib/workflowMail.js';
 import { handleUploadResume } from '../middleware/uploadResume.js';
+import { messageOrRethrow } from '../lib/safeError.js';
+import { requirementBodyError } from '../lib/fieldValidation.js';
 function istDateKey(date) {
     return new Intl.DateTimeFormat('en-CA', {
         timeZone: 'Asia/Kolkata',
@@ -82,7 +84,7 @@ router.post('/parse-job-description', requireRoles(...STAFF_MUTATE, 'HIRING_MANA
     }
     catch (err) {
         console.error('Job description parse failed:', err);
-        const message = err instanceof Error ? err.message : 'Could not parse job description';
+        const message = messageOrRethrow(err, 'Could not parse job description');
         res.status(422).json({ error: message });
     }
 });
@@ -114,6 +116,13 @@ router.get('/:id/matching-profiles', async (req, res) => {
     const ranked = await rankCandidatesForRequirement(candidates, requirement, req.params.id, catalog);
     const candidateById = new Map(candidates.map((c) => [c.id, c]));
     const minScore = Number(req.query.minScore) || 15;
+    // Every recruiter sees every matching profile; only the owner can link it (others request it).
+    const orgWide = hasOrgWideAccess(req.auth.role);
+    const ownerIds = [...new Set(candidates.map((c) => c.createdBy).filter((id) => !!id))];
+    const owners = ownerIds.length
+        ? await prisma.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } })
+        : [];
+    const ownerById = new Map(owners.map((u) => [u.id, u]));
     const matches = ranked
         .filter((m) => {
         if (m.alreadyLinked)
@@ -135,7 +144,8 @@ router.get('/:id/matching-profiles', async (req, res) => {
             breakdown: m.breakdown,
             alreadyLinked: m.alreadyLinked,
             linkedToOther: m.linkedToOther,
-            candidate: mapCandidate(c, { requirement }),
+            viewerOwns: orgWide || c.createdBy === req.auth.userId,
+            candidate: mapCandidate(c, { requirement, recruiter: c.createdBy ? ownerById.get(c.createdBy) ?? null : null }),
         };
     });
     res.json({ matches, totalCandidates: candidates.length });
@@ -147,7 +157,8 @@ router.post('/:id/link-candidate', requireRoles(...STAFF_MUTATE), async (req, re
     }
     try {
         await assertCanAddCandidatesToRequirement(req.auth, req.params.id);
-        await assertCanViewCandidate(req.auth, candidateId);
+        // Every recruiter can see every profile, but only the owner may link it (see profile requests).
+        await assertCanMutateCandidate(req.auth, candidateId);
     }
     catch (err) {
         if (err instanceof RequirementAccessError || err instanceof CandidateAccessError) {
@@ -328,7 +339,7 @@ router.put('/:id/interview-plan', requireRoles(...INTERVIEW_PLAN_EDITORS), async
         }
         catch (e) {
             return res.status(400).json({
-                error: e instanceof Error ? e.message : 'Cannot remove stages',
+                error: messageOrRethrow(e, 'Cannot remove stages'),
             });
         }
         const removedIdSet = new Set(removedIds);
@@ -377,7 +388,7 @@ router.put('/:id/interview-plan', requireRoles(...INTERVIEW_PLAN_EDITORS), async
             }
             catch (e) {
                 return res.status(400).json({
-                    error: e instanceof Error ? e.message : 'Cannot remove stages',
+                    error: messageOrRethrow(e, 'Cannot remove stages'),
                 });
             }
         }
@@ -479,6 +490,9 @@ router.get('/:id', async (req, res) => {
 });
 router.post('/', requireRoles(...STAFF_MUTATE, 'HIRING_MANAGER'), async (req, res) => {
     const body = req.body;
+    const fieldMsg = requirementBodyError(body);
+    if (fieldMsg)
+        return res.status(400).json({ error: fieldMsg });
     let extras;
     try {
         extras = pickRequirementExtrasForCreate(body);
@@ -508,7 +522,7 @@ router.post('/', requireRoles(...STAFF_MUTATE, 'HIRING_MANAGER'), async (req, re
     }
     catch (e) {
         return res.status(400).json({
-            error: e instanceof Error ? e.message : 'Invalid client',
+            error: messageOrRethrow(e, 'Invalid client'),
         });
     }
     let interviewStages;
@@ -520,7 +534,7 @@ router.post('/', requireRoles(...STAFF_MUTATE, 'HIRING_MANAGER'), async (req, re
     }
     catch (e) {
         return res.status(400).json({
-            error: e instanceof Error ? e.message : 'Invalid interview stages',
+            error: messageOrRethrow(e, 'Invalid interview stages'),
         });
     }
     const row = await prisma.requirement.create({
@@ -600,6 +614,9 @@ router.patch('/:id', requireRoles(...STAFF_MUTATE, 'HIRING_MANAGER'), requireReq
         return res.status(404).json({ error: 'Not found' });
     const data = { ...req.body };
     delete data._user;
+    const fieldMsg = requirementBodyError(data, existing);
+    if (fieldMsg)
+        return res.status(400).json({ error: fieldMsg });
     let extras = {};
     try {
         validateRequirementBasicsPatch(data);
@@ -621,7 +638,7 @@ router.patch('/:id', requireRoles(...STAFF_MUTATE, 'HIRING_MANAGER'), requireReq
         }
         catch (e) {
             return res.status(400).json({
-                error: e instanceof Error ? e.message : 'Invalid client',
+                error: messageOrRethrow(e, 'Invalid client'),
             });
         }
     }
@@ -751,7 +768,7 @@ router.patch('/:id/status', requireRolesOrTag('ta_operation', ...POSTING_CONTROL
         assertCanManageRequirementPosting({ userId: req.auth.userId, role: req.auth.role, name: actor?.name, tags: req.auth.tags }, { createdBy: existing.createdBy, hiringManager: existing.hiringManager });
     }
     catch (e) {
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Forbidden' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Forbidden') });
     }
     if (status === 'ON_HOLD' && !['LIVE'].includes(existing.status)) {
         return res.status(400).json({ error: 'Only live requirements can be placed on hold' });
@@ -814,7 +831,7 @@ router.patch('/:id/hiring-stage', requireRoles(...HIRING_STAGE_EDIT_ROLES), asyn
         assertCanUpdateHiringStage({ userId: req.auth.userId, role: req.auth.role }, { status: existing.status });
     }
     catch (e) {
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Forbidden' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Forbidden') });
     }
     await syncRequirementHiringState(req.params.id);
     const row = await prisma.requirement.findUnique({ where: { id: req.params.id } });
@@ -842,7 +859,7 @@ router.post('/:id/cancel', requireRolesOrTag('ta_operation', ...POSTING_CONTROL_
         assertCanManageRequirementPosting({ userId: req.auth.userId, role: req.auth.role, name: actor?.name, tags: req.auth.tags }, { createdBy: existing.createdBy, hiringManager: existing.hiringManager });
     }
     catch (e) {
-        return res.status(403).json({ error: e instanceof Error ? e.message : 'Forbidden' });
+        return res.status(403).json({ error: messageOrRethrow(e, 'Forbidden') });
     }
     if (!['LIVE', 'ON_HOLD'].includes(existing.status)) {
         return res.status(400).json({
@@ -1087,7 +1104,7 @@ router.post('/:id/approve', requireRoles(...REQ_APPROVERS), async (req, res) => 
     }
     catch (e) {
         return res.status(400).json({
-            error: e instanceof Error ? e.message : 'A comment is required',
+            error: messageOrRethrow(e, 'A comment is required'),
         });
     }
     try {
@@ -1098,7 +1115,7 @@ router.post('/:id/approve', requireRoles(...REQ_APPROVERS), async (req, res) => 
     }
     catch (e) {
         return res.status(403).json({
-            error: e instanceof Error ? e.message : 'Not allowed to approve this requirement',
+            error: messageOrRethrow(e, 'Not allowed to approve this requirement'),
         });
     }
     if (existing.status !== 'PENDING_APPROVAL') {
@@ -1149,7 +1166,7 @@ router.post('/:id/reject', requireRoles(...REQ_APPROVERS), async (req, res) => {
     }
     catch (e) {
         return res.status(400).json({
-            error: e instanceof Error ? e.message : 'A comment is required',
+            error: messageOrRethrow(e, 'A comment is required'),
         });
     }
     try {
@@ -1160,7 +1177,7 @@ router.post('/:id/reject', requireRoles(...REQ_APPROVERS), async (req, res) => {
     }
     catch (e) {
         return res.status(403).json({
-            error: e instanceof Error ? e.message : 'Not allowed to reject this requirement',
+            error: messageOrRethrow(e, 'Not allowed to reject this requirement'),
         });
     }
     if (existing.status !== 'PENDING_APPROVAL') {

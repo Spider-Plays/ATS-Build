@@ -4,6 +4,7 @@ import { ensureInterviewPanelCatalog, listInterviewPanelLevels, updateInterviewP
 import { assertPrismaClientModels } from '../lib/prisma.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { INTERNAL_ROLES } from '../lib/roles.js';
+import { messageOrRethrow } from '../lib/safeError.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser);
 router.get('/', requireRoles(...INTERNAL_ROLES), async (_req, res) => {
@@ -13,7 +14,7 @@ router.get('/', requireRoles(...INTERNAL_ROLES), async (_req, res) => {
         res.json(levels);
     }
     catch (e) {
-        const message = e instanceof Error ? e.message : 'Failed to load interview panels';
+        const message = messageOrRethrow(e, 'Failed to load interview panels');
         const status = message.includes('Prisma client is out of date') ? 503 : 500;
         res.status(status).json({ error: message });
     }
@@ -26,7 +27,7 @@ router.post('/seed', requireRoles('ADMIN'), async (_req, res) => {
         res.json(levels);
     }
     catch (e) {
-        const message = e instanceof Error ? e.message : 'Failed to initialize interview panels';
+        const message = messageOrRethrow(e, 'Failed to initialize interview panels');
         const status = message.includes('Prisma client is out of date') ? 503 : 500;
         res.status(status).json({ error: message });
     }

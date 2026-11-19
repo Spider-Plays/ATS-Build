@@ -2,6 +2,7 @@ import { defaultUserAvatarUrl } from '../lib/userAvatar.js';
 import { parseFeatureTags } from '../lib/userTags.js';
 import { parseApprovalChainJson } from '../lib/offerApprovalChain.js';
 import { deserializeSkills } from '../lib/skills.js';
+import { maskEmailsInText, redactEmails } from '../lib/redactEmail.js';
 export function mapUser(u) {
     return {
         uid: u.id,
@@ -25,6 +26,25 @@ export function mapUser(u) {
         failedLoginAttempts: u.failedLoginAttempts,
         lockedAt: u.lockedAt?.toISOString(),
         mfaEnabled: u.mfaEnabled,
+    };
+}
+/**
+ * Colleague directory entry for staff who are not user administrators (pickers for recruiters,
+ * hiring managers, approvers). Leaves out contact details and account-security state
+ * (MFA, failed sign-ins, lockout, last sign-in), which only Admin and Developer may see.
+ */
+export function mapUserDirectoryEntry(u) {
+    return {
+        uid: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        tags: parseFeatureTags(u.permissions),
+        themePreference: 'light',
+        createdAt: u.createdAt.toISOString(),
+        avatar: u.avatar ?? defaultUserAvatarUrl(u.name),
+        status: u.status,
+        department: u.department ?? undefined,
     };
 }
 export function mapRequirement(r) {
@@ -296,7 +316,20 @@ export function mapInterview(i) {
         duration: i.duration ?? undefined,
         location: i.location ?? undefined,
         description: i.description ?? undefined,
+        recordAutomatically: i.recordAutomatically ?? false,
+        allowEveryoneToPresent: i.allowEveryoneToPresent ?? false,
+        optionalAttendeeIds: jsonStringList(i.optionalAttendeeIds),
+        optionalAttendeeEmails: jsonStringList(i.optionalAttendeeEmails),
     };
+}
+function jsonStringList(raw) {
+    try {
+        const parsed = JSON.parse(raw || '[]');
+        return Array.isArray(parsed) ? parsed.filter((v) => typeof v === 'string') : [];
+    }
+    catch {
+        return [];
+    }
 }
 export function mapFeedback(f) {
     let formData = {};
@@ -409,16 +442,28 @@ export function mapOffer(o) {
         createdBy: o.createdBy,
     };
 }
+function parseLogDetails(raw) {
+    if (!raw)
+        return undefined;
+    try {
+        return JSON.parse(raw);
+    }
+    catch {
+        return undefined;
+    }
+}
+// Audit entries are shown to staff. Older rows (and RSVP entries, whose actor is an email address)
+// can carry recipient or contact addresses, so every email in the response is masked.
 export function mapActivityLog(l) {
     return {
         id: l.id,
         entityType: l.entityType,
         entityId: l.entityId,
         action: l.action,
-        performedBy: l.performedBy,
-        performerName: l.performerName ?? undefined,
+        performedBy: maskEmailsInText(l.performedBy),
+        performerName: l.performerName ? maskEmailsInText(l.performerName) : undefined,
         performerRole: l.performerRole ?? undefined,
         timestamp: l.timestamp.toISOString(),
-        details: l.details ? JSON.parse(l.details) : undefined,
+        details: redactEmails(parseLogDetails(l.details)),
     };
 }

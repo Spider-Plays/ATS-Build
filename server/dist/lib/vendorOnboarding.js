@@ -1,3 +1,4 @@
+import { SHORT_NAME_MAX, fieldError, zEmail, zEmployeeCount, zPersonName, zPhone, zWebsite, zYearOfIncorporation, zDesignation, zIndustry, zLegalName, zReferenceContact, zTeamSize, } from './fieldValidation.js';
 /** Vendor onboarding + evaluation form definitions and scoring (Excel: Vendor Evaluation Form Process). */
 export const VENDOR_ONBOARDING_STATUSES = [
     'NOT_STARTED',
@@ -247,6 +248,31 @@ export function computeScoring(scores, engagementTypes) {
 export function validateOnboardingComplete(data) {
     if (!data.engagementTypes.length)
         return 'Select at least one engagement type';
+    const formatChecks = [
+        [data.primaryContactName, zPersonName('Primary contact name', SHORT_NAME_MAX)],
+        [data.email, zEmail()],
+        [data.contactNumber, zPhone('Contact number')],
+        [data.yearOfIncorporation, zYearOfIncorporation()],
+        [data.totalEmployees, zEmployeeCount()],
+        [data.website, zWebsite()],
+        [data.legalName, zLegalName('Vendor legal name')],
+        [data.designation, zDesignation()],
+        ...(data.engagementTypes.includes('CONTRACT')
+            ? [[data.averageTeamSize, zTeamSize()]]
+            : []),
+        ...data.references.flatMap((r) => [
+            [r.clientName, zLegalName('Reference client name')],
+            [r.industry, zIndustry()],
+            [r.contact ?? '', zReferenceContact()],
+        ]),
+    ];
+    for (const [value, schema] of formatChecks) {
+        if (!value?.trim())
+            continue;
+        const msg = fieldError(schema, value);
+        if (msg)
+            return msg;
+    }
     const required = [
         ['legalName', 'Vendor legal name'],
         ['registeredAddress', 'Registered address'],

@@ -19,6 +19,8 @@ import { syncClientDealEngagementFromRequirements } from '../lib/syncClientDealE
 import { generateJobDescription } from '../lib/jdGenerate.js';
 import { generateJobDescriptionWithGroq } from '../lib/groqJd.js';
 import { STAFF_MUTATE } from '../lib/roles.js';
+import { messageOrRethrow } from '../lib/safeError.js';
+import { requirementBodyError } from '../lib/fieldValidation.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser);
 function parseStageHistory(raw) {
@@ -34,6 +36,9 @@ router.get('/', requireRoles(...BUSINESS_MUTATE_ROLES), async (req, res) => {
 });
 router.post('/', requireRoles(...BUSINESS_MUTATE_ROLES), async (req, res) => {
     const body = req.body;
+    const fieldMsg = requirementBodyError(body);
+    if (fieldMsg)
+        return res.status(400).json({ error: fieldMsg });
     let extras;
     try {
         extras = pickBusinessRequirementExtrasForCreate(body);
@@ -50,7 +55,7 @@ router.post('/', requireRoles(...BUSINESS_MUTATE_ROLES), async (req, res) => {
     }
     catch (e) {
         return res.status(400).json({
-            error: e instanceof Error ? e.message : 'Invalid client',
+            error: messageOrRethrow(e, 'Invalid client'),
         });
     }
     const accountManager = typeof body.accountManager === 'string' && body.accountManager.trim()
@@ -185,7 +190,7 @@ router.post('/generate-job-description', requireRoles(...BUSINESS_MUTATE_ROLES, 
         res.json({ jobDescription });
     }
     catch (err) {
-        const message = err instanceof Error ? err.message : 'Could not generate job description';
+        const message = messageOrRethrow(err, 'Could not generate job description');
         res.status(422).json({ error: message });
     }
 });
@@ -280,6 +285,9 @@ router.patch('/:id', requireRoles(...BUSINESS_MUTATE_ROLES), async (req, res) =>
     if (existing.status !== 'ACTIVE') {
         return res.status(400).json({ error: 'Only active business requirements can be edited' });
     }
+    const fieldMsg = requirementBodyError(req.body, existing);
+    if (fieldMsg)
+        return res.status(400).json({ error: fieldMsg });
     // Allow-list: stage, status, links and ownership change only through their own workflow routes.
     const data = {};
     for (const key of BUSINESS_REQUIREMENT_EDITABLE_FIELDS) {
@@ -307,7 +315,7 @@ router.patch('/:id', requireRoles(...BUSINESS_MUTATE_ROLES), async (req, res) =>
         }
         catch (e) {
             return res.status(400).json({
-                error: e instanceof Error ? e.message : 'Invalid client',
+                error: messageOrRethrow(e, 'Invalid client'),
             });
         }
     }

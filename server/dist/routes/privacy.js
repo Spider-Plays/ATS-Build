@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, requireActiveUser, requireRoles, requireExactRoles } from '../middleware/auth.js';
+import { clientErrorMessage } from '../lib/safeError.js';
+import { env } from '../config/env.js';
 import { RETENTION_GROUPS, RETENTION_GROUP_LABELS, getPrivacySettings, getRetentionBounds, savePrivacySettings, } from '../lib/privacySettings.js';
 import { getLastRetentionRun, getRetentionHistory, isRetentionRunning, runDataRetention, } from '../lib/dataRetention.js';
 import { logActivity } from '../services/activityLog.js';
@@ -78,7 +80,9 @@ router.post('/run', requireExactRoles(), async (req, res) => {
     }
     catch (err) {
         console.error('Retention run failed:', err);
-        res.status(500).json({ error: err instanceof Error ? err.message : 'Retention run failed' });
+        res.status(500).json({
+            error: env.isProduction ? 'Retention run failed. See the API log for details.' : clientErrorMessage(err, 'Retention run failed'),
+        });
     }
 });
 /** Developer only. Counts what a set of draft settings would affect. Changes nothing, records nothing. */

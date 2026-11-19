@@ -6,7 +6,6 @@ import { logActivity } from '../services/activityLog.js';
 import { mapVendorOnboarding, mapVendorOnboardingStatus } from '../utils/mapVendorOnboarding.js';
 import { computeScoring, emptyOnboardingForm, emptyEvaluationScores, parseEvaluationJson, parseOnboardingJson, validateEvaluationComplete, validateOnboardingComplete, HR_APPROVER_ROLES, HR_SCORE_ROLES, } from '../lib/vendorOnboarding.js';
 import { mapVendor } from '../utils/mapVendor.js';
-import { getUserEmailsByRoles } from '../lib/emailRecipients.js';
 import { sendStaffNotificationEmail } from '../services/email.js';
 import { env } from '../config/env.js';
 import { clientErrorMessage } from '../lib/safeError.js';
@@ -37,24 +36,14 @@ export async function createVendorOnboardingForNewVendor(vendorId) {
 }
 async function notifyHrManagersSubmitted(vendorName, vendorId) {
     try {
-        const recipients = await getUserEmailsByRoles([
-            'TA_MANAGER',
-            'HR_HEAD',
-            'ADMIN',
-            'DEVELOPER',
-        ]);
-        if (recipients.length === 0)
-            return;
         const url = `${env.clientOrigin.replace(/\/$/, '')}/vendors/${vendorId}?tab=onboarding`;
-        await Promise.all(recipients.map((r) => sendStaffNotificationEmail({
-            to: r.email,
-            recipientName: r.name,
+        await sendStaffNotificationEmail({
             kind: 'vendorOnboardingSubmitted',
             vendorId,
             subject: `Vendor onboarding submitted — ${vendorName}`,
             headline: 'Vendor onboarding ready for review',
             body: `${vendorName} completed onboarding and evaluation and awaits TA Manager review. Review: ${url}`,
-        })));
+        });
     }
     catch (err) {
         console.error('[vendor-onboarding] HR notify failed:', err);
@@ -62,19 +51,14 @@ async function notifyHrManagersSubmitted(vendorName, vendorId) {
 }
 async function notifyHrHeadReview(vendorName, vendorId) {
     try {
-        const recipients = await getUserEmailsByRoles(['HR_HEAD']);
-        if (recipients.length === 0)
-            return;
         const url = `${env.clientOrigin.replace(/\/$/, '')}/vendors/${vendorId}?tab=onboarding`;
-        await Promise.all(recipients.map((r) => sendStaffNotificationEmail({
-            to: r.email,
-            recipientName: r.name,
+        await sendStaffNotificationEmail({
             kind: 'vendorOnboardingHrReview',
             vendorId,
             subject: `Vendor onboarding ready for HR review — ${vendorName}`,
             headline: 'TA Manager approved — HR Head review',
             body: `${vendorName} was approved by the TA Manager and now needs your review. Review: ${url}`,
-        })));
+        });
     }
     catch (err) {
         console.error('[vendor-onboarding] HR Head notify failed:', err);
@@ -93,6 +77,7 @@ async function notifyVendorDecision(vendorId, vendorName, approved, reason) {
             to: u.email,
             recipientName: u.name,
             kind: approved ? 'vendorOnboardingApproved' : 'vendorOnboardingRevision',
+            audience: 'vendor',
             vendorId,
             subject: approved
                 ? `Vendor onboarding approved — ${vendorName}`

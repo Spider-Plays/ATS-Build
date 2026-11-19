@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PrismaClient } from '@prisma/client'
+import { PrismaPg } from '@prisma/adapter-pg'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const envPath = resolve(__dirname, '../../.env')
@@ -22,7 +23,13 @@ if (!arg) {
 const dbUrl = process.env.DATABASE_URL ?? ''
 console.log(`Database: ${dbUrl.replace(/\/\/[^@]*@/, '//****@').split('?')[0]}`)
 
-const prisma = new PrismaClient()
+// Prisma 7 connects through the node-postgres adapter (it ignores Prisma's ?schema= URL parameter).
+const pgUrl = new URL(dbUrl)
+const pgSchema = pgUrl.searchParams.get('schema') || undefined
+pgUrl.searchParams.delete('schema')
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: pgUrl.toString(), connectionTimeoutMillis: 5_000 }, pgSchema ? { schema: pgSchema } : undefined),
+})
 const cleared = { lockedAt: null, failedLoginAttempts: 0, mfaFailedAttempts: 0 }
 
 try {

@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { mapUser } from '../utils/mappers.js';
+import { mapUser, mapUserDirectoryEntry } from '../utils/mappers.js';
+import { canManageUsers } from '../lib/orgAccess.js';
 import { mapVendor } from '../utils/mapVendor.js';
 import { requireAuth, requireActiveUser, requireExactRoles, requireRoles } from '../middleware/auth.js';
 import { createPasswordSetupLink } from '../lib/passwordReset.js';
@@ -18,9 +19,9 @@ import { mapActivityLog } from '../utils/mappers.js';
 import { generateVendorCode } from '../lib/vendorCode.js';
 import { REQUIREMENT_ASSIGNMENT_ROLES } from '../lib/requirementPermissions.js';
 import { parseFeatureTags } from '../lib/userTags.js';
-import { getUserEmailsByRoles } from '../lib/emailRecipients.js';
 import { sendStaffNotificationEmail } from '../services/email.js';
 import { env } from '../config/env.js';
+import { SHORT_NAME_MAX, fieldError, zEmail, zOrgName, zPersonName, zPhone, zVendorCode, zWebsite } from '../lib/fieldValidation.js';
 const router = Router();
 const VENDOR_MANAGERS = ['ADMIN', 'HR_HEAD', 'TA_MANAGER', 'RECRUITER'];
 async function getVendorOnboardingStatus(vendorId) {
@@ -89,10 +90,10 @@ router.post('/creation-requests', async (req, res) => {
     }
     const body = z
         .object({
-        name: z.string().min(1),
-        email: z.string().email(),
-        contactName: z.string().min(1, 'SPOC name is required'),
-        phone: z.string().optional(),
+        name: zOrgName('Vendor name', SHORT_NAME_MAX),
+        email: zEmail(),
+        contactName: zPersonName('SPOC name', SHORT_NAME_MAX),
+        phone: z.union([z.literal(''), zPhone()]).optional(),
         notes: z.string().optional(),
     })
         .parse(req.body);
@@ -109,16 +110,13 @@ router.post('/creation-requests', async (req, res) => {
             requestedByName: actor?.name ?? req.auth.email,
         },
     });
-    const managers = await getUserEmailsByRoles(['TA_MANAGER']);
     const url = `${env.clientOrigin.replace(/\/$/, '')}/vendors`;
-    await Promise.all(managers.map((r) => sendStaffNotificationEmail({
-        to: r.email,
-        recipientName: r.name,
+    await sendStaffNotificationEmail({
         kind: 'vendorCreationRequest',
         subject: `New vendor request — ${row.name}`,
         headline: 'Vendor creation request',
         body: `${row.requestedByName} asked to add ${row.name} (SPOC ${row.contactName}, ${row.email}). Review it on the Vendors page: ${url}`,
-    })));
+    });
     res.status(201).json(mapCreationRequest(row));
 });
 router.post('/creation-requests/:id/decision', requireExactRoles('TA_MANAGER'), async (req, res) => {
@@ -146,16 +144,13 @@ router.post('/creation-requests/:id/decision', requireExactRoles('TA_MANAGER'), 
         },
     });
     if (body.action === 'APPROVE') {
-        const creators = await getUserEmailsByRoles(['ADMIN', 'DEVELOPER']);
         const url = `${env.clientOrigin.replace(/\/$/, '')}/vendors/new?requestId=${row.id}`;
-        await Promise.all(creators.map((r) => sendStaffNotificationEmail({
-            to: r.email,
-            recipientName: r.name,
+        await sendStaffNotificationEmail({
             kind: 'vendorCreationApproved',
             subject: `Create vendor — ${row.name}`,
             headline: 'TA Manager approved a new vendor',
             body: `${row.name} is approved. Create the vendor and add SPOC ${row.contactName} (${row.email}): ${url}`,
-        })));
+        });
     }
     else {
         const requester = await prisma.user.findUnique({
@@ -247,7 +242,7 @@ router.get('/:id', requireRoles(...VENDOR_MANAGERS), async (req, res) => {
                 ? onboarding.status
                 : null,
         }),
-        users: users.map(mapUser),
+        users: users.map(canManageUsers(req.auth.role) ? mapUser : mapUserDirectoryEntry),
         assignments: assignments.map((a) => {
             const req = reqById.get(a.requirementId);
             return {
@@ -275,13 +270,13 @@ router.post('/', requireExactRoles(...VENDOR_CREATORS), async (req, res) => {
     try {
         const body = z
             .object({
-            name: z.string().min(1),
-            email: z.string().email(),
-            contactName: z.string().min(1, 'Primary contact is required'),
+            name: zOrgName('Vendor name', SHORT_NAME_MAX),
+            email: zEmail(),
+            contactName: zPersonName('SPOC name', SHORT_NAME_MAX),
             // Ignored if sent — code is always auto-generated.
             code: z.string().max(32).optional(),
-            phone: z.string().optional(),
-            website: z.string().optional(),
+            phone: z.union([z.literal(''), zPhone()]).optional(),
+            website: z.union([z.literal(''), zWebsite()]).optional(),
             address: z.string().optional(),
             notes: z.string().optional(),
             requestId: z.string().optional(),
@@ -422,6 +417,17 @@ router.patch('/:id', requireRoles(...VENDOR_MANAGERS), async (req, res) => {
     const existing = await prisma.vendor.findUnique({ where: { id: req.params.id } });
     if (!existing)
         return res.status(404).json({ error: 'Vendor not found' });
+    const changed = (next, prev) => !!next?.trim() && next.trim() !== (prev ?? '').trim();
+    const vendorFieldError = (changed(body.name, existing.name) ? fieldError(zOrgName('Vendor name', SHORT_NAME_MAX), body.name) : null) ??
+        (changed(body.email, existing.email) ? fieldError(zEmail(), body.email) : null) ??
+        (changed(body.contactName, existing.contactName)
+            ? fieldError(zPersonName('Contact name', SHORT_NAME_MAX), body.contactName)
+            : null) ??
+        (changed(body.phone, existing.phone) ? fieldError(zPhone(), body.phone) : null) ??
+        (changed(body.website, existing.website) ? fieldError(zWebsite(), body.website) : null) ??
+        (changed(body.code, existing.code) ? fieldError(zVendorCode(), body.code) : null);
+    if (vendorFieldError)
+        return res.status(400).json({ error: vendorFieldError });
     if (body.code !== undefined && body.code) {
         const dup = await prisma.vendor.findFirst({
             where: { code: body.code.toUpperCase(), NOT: { id: req.params.id } },
@@ -551,8 +557,8 @@ router.delete('/:id/assignments/:requirementId', requireRoles(...REQUIREMENT_ASS
 router.post('/:id/invite', requireRoles(...VENDOR_MANAGERS), async (req, res) => {
     const body = z
         .object({
-        email: z.string().email(),
-        name: z.string().min(1).optional(),
+        email: zEmail(),
+        name: z.union([z.literal(''), zPersonName('Name', SHORT_NAME_MAX)]).optional(),
     })
         .parse(req.body);
     const vendor = await prisma.vendor.findUnique({ where: { id: req.params.id } });
@@ -596,7 +602,7 @@ router.post('/:id/invite', requireRoles(...VENDOR_MANAGERS), async (req, res) =>
         action: 'USER_INVITED',
         performedBy: req.auth.userId,
         performerRole: req.auth.role,
-        details: { email, name: user.name, emailSent: emailResult.sent },
+        details: { userId: user.id, name: user.name, emailSent: emailResult.sent },
     });
     res.status(201).json({
         user: mapUser(user),
@@ -682,7 +688,7 @@ router.post('/:id/reinvite', requireRoles('ADMIN'), async (req, res) => {
             action: 'INVITE_RESENT',
             performedBy: req.auth.userId,
             performerRole: req.auth.role,
-            details: { email: primaryEmail, emailSent: emailResult.sent },
+            details: { userId: user.id, emailSent: emailResult.sent },
         });
         res.json({
             user: mapUser(user),
@@ -719,7 +725,7 @@ router.delete('/:id', requireRoles('ADMIN'), async (req, res) => {
             action: 'DELETED',
             performedBy: req.auth.userId,
             performerRole: req.auth.role,
-            details: { name: vendor.name, email: vendor.email },
+            details: { name: vendor.name },
         });
         res.status(204).send();
     }

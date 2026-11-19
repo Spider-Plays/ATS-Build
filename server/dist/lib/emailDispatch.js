@@ -1,8 +1,8 @@
 import { prisma } from './prisma.js';
 import { logActivity } from '../services/activityLog.js';
 import { env } from '../config/env.js';
-import { sendAdminPasswordEmail, sendCandidateStatusEmail, sendNewCandidateNotificationEmail, sendOfferDeclinedEmail, sendOfferAcceptedEmail, sendReferralStatusEmail, sendReferralSubmittedEmail, sendStaffNotificationEmail, sendRequirementAgingAlertEmail, sendVendorAssignmentEmail, sendInterviewReminderEmail } from '../services/email.js';
-import { getInterviewerUsers, getRequirementAgingAlertRecipients, getRequirementRecruiterEmails, getUserEmailsByIds, getUserEmailsByRoles, getVendorUserEmails, } from './emailRecipients.js';
+import { sendAdminPasswordEmail, sendCandidateStatusEmail, sendOfferDeclinedEmail, sendOfferAcceptedEmail, sendStaffNotificationEmail, sendRequirementAgingAlertEmail, sendVendorAssignmentEmail, sendInterviewReminderEmail } from '../services/email.js';
+import { getInterviewerUsers, getRequirementAgingAlertRecipients, getVendorUserEmails, } from './emailRecipients.js';
 import { interviewRowToCalendarContext, syncInterviewCalendar } from './interviewCalendar.js';
 import { isEmailKindEnabled } from './emailToggles.js';
 function fireAndForget(promise) {
@@ -18,6 +18,7 @@ export function notifyAdminPasswordReset(user, setByAdmin = true) {
 export async function prepareInterviewCalendar(row, options) {
     const ctx = await interviewRowToCalendarContext(row, {
         createOnlineMeeting: options?.createOnlineMeeting,
+        applyMeetingOptions: options?.applyMeetingOptions,
     });
     const synced = await syncInterviewCalendar(ctx);
     const needsUpdate = synced.meetingLink !== row.meetingLink ||
@@ -69,69 +70,41 @@ export function notifyOfferStatusChange(offer, status) {
         if (!candidate)
             return;
         const jobTitle = requirement?.title ?? candidate.jobTitle ?? 'the role';
-        const recruiters = await getRequirementRecruiterEmails(offer.requirementId);
-        const creator = await getUserEmailsByIds([offer.createdBy]);
-        const recipients = [...recruiters];
-        for (const c of creator) {
-            if (!recipients.some((r) => r.email === c.email)) {
-                recipients.push({ email: c.email, name: c.name });
-            }
-        }
         const payload = {
             candidateName: candidate.name,
             jobTitle,
             baseSalary: offer.baseSalary,
+            recipientContext: { requirementId: offer.requirementId },
         };
-        await sendToMany(recipients, (u) => status === 'ACCEPTED'
-            ? sendOfferAcceptedEmail({ to: u.email, recipientName: u.name, ...payload })
-            : sendOfferDeclinedEmail({ to: u.email, recipientName: u.name, ...payload }));
+        await (status === 'ACCEPTED' ? sendOfferAcceptedEmail(payload) : sendOfferDeclinedEmail(payload));
     })());
-}
-async function offerNotificationRecipients(offer) {
-    const creator = await getUserEmailsByIds([offer.createdBy]);
-    const recruiters = await getRequirementRecruiterEmails(offer.requirementId);
-    const recipients = [...recruiters];
-    for (const c of creator) {
-        if (!recipients.some((r) => r.email === c.email)) {
-            recipients.push({ email: c.email, name: c.name });
-        }
-    }
-    return recipients;
 }
 export function notifyOfferSubmittedForApproval(offer) {
     fireAndForget((async () => {
-        const [candidate, approvers] = await Promise.all([
-            prisma.candidate.findUnique({ where: { id: offer.candidateId } }),
-            getUserEmailsByRoles(['HR_HEAD', 'ADMIN']),
-        ]);
+        const candidate = await prisma.candidate.findUnique({ where: { id: offer.candidateId } });
         if (!candidate)
             return;
-        await sendToMany(approvers, (u) => sendStaffNotificationEmail({
-            to: u.email,
-            recipientName: u.name,
+        await sendStaffNotificationEmail({
             kind: 'offerPendingHr',
+            recipientContext: { requirementId: offer.requirementId },
             subject: `Offer pending HR approval — ${candidate.name}`,
             headline: 'Offer pending approval',
             body: `An offer for <strong>${candidate.name}</strong> is awaiting HR approval. <a href="${env.clientOrigin}/offers/${offer.id}">Review offer</a>`,
-        }));
+        });
     })());
 }
 export function notifyOfferPendingExecApproval(offer) {
     fireAndForget((async () => {
-        const [candidate, approvers] = await Promise.all([
-            prisma.candidate.findUnique({ where: { id: offer.candidateId } }),
-            getUserEmailsByRoles(['ADMIN']),
-        ]);
+        const candidate = await prisma.candidate.findUnique({ where: { id: offer.candidateId } });
         if (!candidate)
             return;
-        await sendToMany(approvers, (u) => sendStaffNotificationEmail({
-            to: u.email,
-            recipientName: u.name,
+        await sendStaffNotificationEmail({
             kind: 'offerPendingExecutive',
+            recipientContext: { requirementId: candidate.requirementId },
             subject: `Offer pending executive approval — ${candidate.name}`,
             headline: 'Executive approval required',
             body: `High-compensation offer for <strong>${candidate.name}</strong> requires executive approval. <a href="${env.clientOrigin}/offers/${offer.id}">Review offer</a>`,
-        }));
+        });
     })());
 }
 export function notifyOfferApproved(offer) {
@@ -139,15 +112,13 @@ export function notifyOfferApproved(offer) {
         const candidate = await prisma.candidate.findUnique({ where: { id: offer.candidateId } });
         if (!candidate)
             return;
-        const recipients = await offerNotificationRecipients(offer);
-        await sendToMany(recipients, (u) => sendStaffNotificationEmail({
-            to: u.email,
-            recipientName: u.name,
+        await sendStaffNotificationEmail({
             kind: 'offerApprovedStaff',
+            recipientContext: { requirementId: offer.requirementId },
             subject: `Offer approved — ${candidate.name}`,
             headline: 'Offer approved',
             body: `The offer for <strong>${candidate.name}</strong> has been approved and is ready to send. <a href="${env.clientOrigin}/offers/${offer.id}">View offer</a>`,
-        }));
+        });
     })());
 }
 export function notifyOfferRejected(offer) {
@@ -155,32 +126,29 @@ export function notifyOfferRejected(offer) {
         const candidate = await prisma.candidate.findUnique({ where: { id: offer.candidateId } });
         if (!candidate)
             return;
-        const recipients = await offerNotificationRecipients(offer);
         const reason = offer.rejectionReason ? ` Reason: ${offer.rejectionReason}.` : '';
-        await sendToMany(recipients, (u) => sendStaffNotificationEmail({
-            to: u.email,
-            recipientName: u.name,
+        await sendStaffNotificationEmail({
             kind: 'offerRejectedStaff',
+            recipientContext: { requirementId: offer.requirementId },
             subject: `Offer rejected — ${candidate.name}`,
             headline: 'Offer rejected',
             body: `The offer for <strong>${candidate.name}</strong> was rejected and returned to draft.${reason} <a href="${env.clientOrigin}/offers/${offer.id}">View offer</a>`,
-        }));
+        });
     })());
 }
-export function notifyCandidateStatusChange(candidate, previousStatus) {
+export function notifyCandidateStatusChange(candidate, previousStatus, 
+/** `fromFeedback`: the interview feedback email already tells the team, so no staff status email. */
+options = {}) {
     if (candidate.status === previousStatus)
         return;
+    // Moving into an interview round sends no status email: the interview invite is that message.
     const notifyCandidateStatuses = new Set([
         'TO_BE_SCREENED',
         'SCREEN_SELECT',
         'SCREEN_REJECT',
-        'L1_INTERVIEW',
         'L1_INTERVIEW_REJECT',
-        'MANAGERIAL_INTERVIEW',
         'MANAGERIAL_INTERVIEW_REJECT',
-        'CLIENT_INTERVIEW',
         'CLIENT_INTERVIEW_REJECT',
-        'HR_INTERVIEW',
         'HR_INTERVIEW_SELECT',
         'HR_INTERVIEW_REJECT',
         'TO_BE_OFFERED',
@@ -226,7 +194,7 @@ export function notifyCandidateStatusChange(candidate, previousStatus) {
             })
             : null;
         const jobTitle = requirement?.title ?? candidate.jobTitle ?? 'your application';
-        if (candidate.email && notifyCandidateStatuses.has(candidate.status)) {
+        if (candidate.email && notifyCandidateStatuses.has(candidate.status) && !(await respondedToOfferThemselves(candidate))) {
             await sendCandidateStatusEmail({
                 to: candidate.email,
                 candidateName: candidate.name,
@@ -235,66 +203,66 @@ export function notifyCandidateStatusChange(candidate, previousStatus) {
             });
         }
         if (candidate.referredByUserId && notifyReferrerStatuses.has(candidate.status)) {
-            const referrer = await prisma.user.findUnique({
-                where: { id: candidate.referredByUserId },
-                select: { email: true, name: true },
-            });
-            if (referrer?.email) {
-                await sendReferralStatusEmail({
-                    to: referrer.email,
-                    referrerName: referrer.name,
-                    candidateName: candidate.name,
-                    jobTitle,
-                    status: candidate.status,
-                });
+            const row = await prisma.candidate.findUnique({ where: { id: candidate.id } });
+            if (row) {
+                const { sendReferralMail } = await import('./referralWorkflow.js');
+                sendReferralMail('referralClosed', row, { outcome: candidate.status.replace(/_/g, ' ').toLowerCase() });
             }
         }
-        if (rejectOrAbortStatuses.has(candidate.status)) {
-            const recruiters = await getRequirementRecruiterEmails(candidate.requirementId);
-            await sendToMany(recruiters, (u) => sendStaffNotificationEmail({
-                to: u.email,
-                recipientName: u.name,
+        if (rejectOrAbortStatuses.has(candidate.status) && !options.fromFeedback) {
+            await sendStaffNotificationEmail({
                 kind: 'candidateStatusStaff',
+                recipientContext: { requirementId: candidate.requirementId },
                 subject: `Candidate status updated — ${candidate.name}`,
                 headline: 'Candidate status updated',
                 body: `<strong>${candidate.name}</strong> was marked as <strong>${candidate.status.replace(/_/g, ' ')}</strong> for <strong>${jobTitle}</strong>.`,
-            }));
+            });
         }
     })());
 }
+/**
+ * The candidate accepted or declined in the portal and already saw the confirmation there, so the
+ * status email that follows when a recruiter records it would repeat their own action back to them.
+ */
+async function respondedToOfferThemselves(candidate) {
+    const offerStatus = candidate.status === 'OFFER_ACCEPTED' ? 'ACCEPTED' : candidate.status === 'OFFER_DECLINED' ? 'DECLINED' : null;
+    if (!offerStatus)
+        return false;
+    const offer = await prisma.offer.findFirst({
+        where: { candidateId: candidate.id },
+        orderBy: { updatedAt: 'desc' },
+        select: { status: true },
+    });
+    return offer?.status === offerStatus;
+}
+/**
+ * One "candidate profile created" email for every way a candidate arrives (recruiter, vendor
+ * portal): the requirement's recruiters plus whoever added the profile, TA Operation in copy.
+ */
 export function notifyNewCandidate(candidate, context) {
     fireAndForget((async () => {
-        const recruiters = await getRequirementRecruiterEmails(candidate.requirementId);
-        if (recruiters.length === 0)
-            return;
-        const requirement = candidate.requirementId
-            ? await prisma.requirement.findUnique({
-                where: { id: candidate.requirementId },
-                select: { title: true, jobCode: true },
-            })
-            : null;
-        await sendToMany(recruiters, (u) => sendNewCandidateNotificationEmail({
-            to: u.email,
-            recipientName: u.name,
-            candidateName: candidate.name,
-            candidateEmail: candidate.email,
-            jobTitle: requirement?.title ?? candidate.jobTitle ?? 'Open role',
-            jobCode: requirement?.jobCode ?? undefined,
-            source: candidate.source,
-            submittedBy: context.submittedBy,
-            vendorName: context.vendorName,
-            referrerName: context.referrerName,
-        }));
+        const { requirementMailValues, sendWorkflowMail } = await import('./workflowMail.js');
+        const packed = candidate.requirementId ? await requirementMailValues(candidate.requirementId) : null;
+        const recruiterIds = [...new Set([...(packed?.recruiterIds ?? []), ...(context.createdByUserId ? [context.createdByUserId] : [])])];
+        const submittedBy = [context.submittedBy, context.vendorName, context.referrerName].filter(Boolean).join(' · ');
+        await sendWorkflowMail({
+            key: 'candidateCreated',
+            context: {
+                requirementId: candidate.requirementId,
+                recruiterIds,
+                values: {
+                    ...(packed?.values ?? {}),
+                    candidateName: candidate.name,
+                    candidateEmail: candidate.email ?? '',
+                    jobTitle: packed?.values.jobTitle || candidate.jobTitle || '',
+                    reqId: packed?.values.reqId || '',
+                    source: candidate.source.replace(/_/g, ' ').toLowerCase(),
+                    submittedBy,
+                    portalUrl: `${env.clientOrigin.replace(/\/$/, '')}/candidates/${candidate.id}`,
+                },
+            },
+        });
     })());
-}
-export function notifyReferralSubmitted(candidate, referrer, requirement) {
-    fireAndForget(sendReferralSubmittedEmail({
-        to: referrer.email,
-        referrerName: referrer.name,
-        candidateName: candidate.name,
-        jobTitle: requirement.title,
-        jobCode: requirement.jobCode ?? undefined,
-    }));
 }
 export function notifyVendorAssignment(vendor, requirements) {
     if (requirements.length === 0)
@@ -361,6 +329,7 @@ export async function runInterviewReminders() {
                 meetingLink: interview.meetingLink ?? undefined,
                 location: interview.location ?? undefined,
                 hoursUntil: target.hours,
+                audience: candidate?.email && person.email === candidate.email ? 'candidate' : 'staff',
                 candidateName: candidate?.name,
             }));
             await logActivity({
@@ -376,24 +345,19 @@ export async function runInterviewReminders() {
 }
 export function notifyLinkedRequirementCreated(businessReq) {
     fireAndForget((async () => {
-        const { getLinkedRequirementCreatedNotificationRecipients } = await import('./emailRecipients.js');
-        const recipients = await getLinkedRequirementCreatedNotificationRecipients(businessReq);
         const clientLabel = businessReq.client ? ` · ${businessReq.client}` : '';
-        await sendToMany(recipients, (u) => sendStaffNotificationEmail({
-            to: u.email,
-            recipientName: u.name,
+        await sendStaffNotificationEmail({
             kind: 'requirementAfterSow',
+            recipientContext: { hiringManager: businessReq.hiringManager, accountManager: businessReq.accountManager },
             subject: `New requirement after SOW: ${businessReq.title}`,
             headline: 'Requirement created',
             body: `<strong>${businessReq.title}</strong>${clientLabel} was added after SOW on the client card. <a href="${env.clientOrigin}/business-requirements/${businessReq.id}">View requirement</a> · <a href="${env.clientOrigin}/business-requirements/client/${businessReq.clientDealId}">View client card</a>`,
-        }));
+        });
     })());
 }
 export function notifyBusinessRequirementStageChanged(businessReq) {
     fireAndForget((async () => {
-        const { getBusinessRequirementStageNotificationRecipients } = await import('./emailRecipients.js');
         const { businessStageLabel } = await import('./businessStages.js');
-        const recipients = await getBusinessRequirementStageNotificationRecipients(businessReq);
         const clientLabel = businessReq.client ? ` · ${businessReq.client}` : '';
         const stageLabel = businessStageLabel(businessReq.stage);
         const isSow = businessReq.stage === 'SOW_SIGNED';
@@ -405,14 +369,13 @@ export function notifyBusinessRequirementStageChanged(businessReq) {
                 .replace(/"/g, '&quot;')
                 .replace(/\n/g, '<br/>')}</p>`
             : '';
-        await sendToMany(recipients, (u) => sendStaffNotificationEmail({
-            to: u.email,
-            recipientName: u.name,
+        await sendStaffNotificationEmail({
             kind: 'businessRequirementStage',
+            recipientContext: { hiringManager: businessReq.hiringManager, accountManager: businessReq.accountManager },
             subject: `Business requirement — ${stageLabel}: ${businessReq.title}`,
             headline: isSow ? 'SOW Signed' : 'Deal stage updated',
             body: `<strong>${businessReq.title}</strong>${clientLabel} is now at <strong>${stageLabel}</strong>.${note} <a href="${env.clientOrigin}/business-requirements/${businessReq.id}">View requirement</a>`,
-        }));
+        });
     })());
 }
 export function startInterviewReminderJob() {

@@ -1,5 +1,6 @@
 import { fixedShape, ifMso, pill, roundedBox } from './outlook.js';
 import { C, FONT, MONO, TABLE, escapeHtml as esc } from './tokens.js';
+import { parseJobDescription } from './jobDescription.js';
 function tone(a, name) {
     switch (name) {
         case 'success': return { bg: C.successContainer, fg: C.onSuccessContainer, bar: C.success };
@@ -36,6 +37,7 @@ const label11 = `font-size:11px;line-height:1.4;font-weight:700;letter-spacing:0
 function panel(s, html, padding, margin, estHeight) {
     return roundedBox({ html, width: s.width, radius: s.panelRadius, fill: 'none', stroke: C.hairline, padding, margin, estHeight });
 }
+/** Detail lists this long split into two columns on desktop. */ const TWO_COLUMN_ROWS = 6;
 const renderers = {
     greeting: (a, s, b) => `<p style="margin:0 0 12px;font-family:${FONT};font-size:16px;line-height:1.5;font-weight:600;color:${C.onSurface};">Hi ${esc(b.name)},</p>`,
     p: (a, s, b) => `<p style="margin:0 0 18px;font-family:${FONT};font-size:15px;line-height:1.65;color:${C.onSurfaceVariant};">${b.html.replace(/<strong>/g, `<strong style="color:${C.onSurface};font-weight:700;">`)}</p>`,
@@ -43,29 +45,53 @@ const renderers = {
     details: (a, s, b) => {
         if (b.rows.length === 0)
             return '';
+        // Long lists use the desktop width as two columns; on phones the `stack` class drops them to one.
+        const twoColumns = b.rows.length >= TWO_COLUMN_ROWS;
         if (s.details === 'list') {
-            return b.rows
-                .map(([label, value], i) => roundedBox({
-                width: s.width, radius: 12, fill: C.surfaceLow, padding: [13, 16, 13, 16], estHeight: 46,
-                margin: [i === 0 ? 4 : 0, i === b.rows.length - 1 ? 24 : 6],
+            const tile = ([label, value], width, margin) => roundedBox({
+                width, radius: 12, fill: C.surfaceLow, padding: [13, 16, 13, 16], estHeight: 46, margin,
                 html: `<table ${TABLE} width="100%"><tr>
-              <td valign="top" style="font-family:${FONT};font-size:13px;line-height:1.5;color:${C.onSurfaceVariant};padding-right:12px;white-space:nowrap;">${esc(label)}</td>
-              <td valign="top" align="right" style="font-family:${FONT};font-size:14px;line-height:1.5;font-weight:700;color:${C.onSurface};text-align:right;">${esc(value) || '—'}</td>
-            </tr></table>`,
-            }))
+            <td valign="top" style="font-family:${FONT};font-size:13px;line-height:1.5;color:${C.onSurfaceVariant};padding-right:12px;">${esc(label)}</td>
+            <td valign="top" align="right" style="font-family:${FONT};font-size:14px;line-height:1.5;font-weight:700;color:${C.onSurface};text-align:right;">${esc(value) || '—'}</td>
+          </tr></table>`,
+            });
+            if (!twoColumns) {
+                return b.rows
+                    .map((row, i) => tile(row, s.width, [i === 0 ? 4 : 0, i === b.rows.length - 1 ? 24 : 6]))
+                    .join('');
+            }
+            const half = Math.floor((s.width - 12) / 2);
+            const pairs = [];
+            for (let i = 0; i < b.rows.length; i += 2)
+                pairs.push(b.rows.slice(i, i + 2));
+            const body = pairs
+                .map((pair) => `<tr>
+          <td class="stack stack-pad" valign="top" width="50%" style="width:50%;padding:0 6px 8px 0;">${tile(pair[0], half)}</td>
+          <td class="stack stack-pad" valign="top" width="50%" style="width:50%;padding:0 0 8px 6px;">${pair[1] ? tile(pair[1], half) : '&nbsp;'}</td>
+        </tr>`)
                 .join('');
+            return `<table ${TABLE} width="100%" style="margin:4px 0 16px;">${body}</table>`;
         }
-        const rows = b.rows.map(([label, value], i) => {
+        const rowsHtml = (rows) => rows
+            .map(([label, value], i) => {
             const top = i ? `border-top:1px solid ${C.hairline};` : '';
             return `<tr>
-        <td valign="top" width="34%" style="width:34%;padding:12px 12px 12px 0;${top}font-family:${FONT};font-size:13px;line-height:1.5;color:${C.onSurfaceVariant};">${esc(label)}</td>
-        <td valign="top" style="padding:12px 0;${top}font-family:${FONT};font-size:14px;line-height:1.5;font-weight:600;color:${C.onSurface};">${esc(value) || '—'}</td>
-      </tr>`;
-        });
+            <td valign="top" width="38%" style="width:38%;padding:12px 12px 12px 0;${top}font-family:${FONT};font-size:13px;line-height:1.5;color:${C.onSurfaceVariant};">${esc(label)}</td>
+            <td valign="top" style="padding:12px 0;${top}font-family:${FONT};font-size:14px;line-height:1.5;font-weight:600;color:${C.onSurface};">${esc(value) || '—'}</td>
+          </tr>`;
+        })
+            .join('');
+        const split = Math.ceil(b.rows.length / 2);
+        const html = twoColumns
+            ? `<table ${TABLE} width="100%"><tr>
+          <td class="stack stack-col" valign="top" width="50%" style="width:50%;padding-right:16px;"><table ${TABLE} width="100%">${rowsHtml(b.rows.slice(0, split))}</table></td>
+          <td class="stack stack-col" valign="top" width="50%" style="width:50%;padding-left:16px;border-left:1px solid ${C.hairline};"><table ${TABLE} width="100%">${rowsHtml(b.rows.slice(split))}</table></td>
+        </tr></table>`
+            : `<table ${TABLE} width="100%">${rowsHtml(b.rows)}</table>`;
         return roundedBox({
             width: s.width, radius: s.panelRadius, fill: C.surfaceLow, stroke: C.hairline, padding: [4, 20, 4, 20],
-            margin: [4, 24], estHeight: b.rows.length * 46 + 8,
-            html: `<table ${TABLE} width="100%">${rows.join('')}</table>`,
+            margin: [4, 24], estHeight: (twoColumns ? split : b.rows.length) * 46 + 8,
+            html,
         });
     },
     actions: (a, s, b) => {
@@ -165,8 +191,46 @@ const renderers = {
           </div>
         </td></tr>`)
         .join('')}</table>`, [6, 18, 6, 18], [4, 22], b.rows.length * 64),
-    document: (a, s, b) => panel(s, `<div style="${label11}margin-bottom:10px;font-family:${FONT};">${esc(b.label)}</div>
-      <div style="font-family:${FONT};font-size:14px;line-height:1.65;color:${C.onSurface};white-space:pre-wrap;">${esc(b.text)}</div>`, [18, 20, 18, 20], [4, 22], 240),
+    /**
+     * Long-form text such as a job description: a tinted card with a header, then the text read as
+     * sections, paragraphs and bullet lists. Plain tables (no VML) so Outlook never cuts a long JD.
+     */
+    document: (a, s, b) => {
+        const parts = parseJobDescription(b.text);
+        if (parts.length === 0)
+            return '';
+        const body = parts
+            .map((part, i) => {
+            const top = i === 0 ? 0 : part.type === 'heading' ? 20 : 12;
+            if (part.type === 'heading') {
+                return `<tr><td style="padding:${top}px 0 8px;border-bottom:1px solid ${a.line};font-family:${FONT};font-size:12px;line-height:1.4;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${a.primary};">${esc(part.text)}</td></tr>`;
+            }
+            if (part.type === 'list') {
+                const items = part.items
+                    .map((item) => `<tr>
+              <td valign="top" width="18" style="width:18px;padding:0 0 7px;font-family:${FONT};font-size:14px;line-height:1.6;color:${a.primary};">&#9679;</td>
+              <td valign="top" style="padding:0 0 7px;font-family:${FONT};font-size:14px;line-height:1.6;color:${C.onSurface};">${esc(item)}</td>
+            </tr>`)
+                    .join('');
+                return `<tr><td style="padding:${top}px 0 0;"><table ${TABLE} width="100%">${items}</table></td></tr>`;
+            }
+            return `<tr><td style="padding:${top}px 0 0;font-family:${FONT};font-size:14px;line-height:1.65;color:${C.onSurfaceVariant};">${esc(part.text)}</td></tr>`;
+        })
+            .join('');
+        const badge = `<td valign="middle" width="40" style="width:40px;padding-right:12px;">${dot(36, a.primary, '#FFFFFF', 11, 'JD')}</td>`;
+        const heading = `<table ${TABLE} width="100%"><tr>${badge}
+        <td valign="middle" style="font-family:${FONT};">
+          <div style="font-size:15px;line-height:1.3;font-weight:800;color:${C.onSurface};">${esc(b.label)}</div>
+          ${b.meta ? `<div style="margin-top:2px;font-size:12.5px;line-height:1.4;color:${C.onSurfaceVariant};">${esc(b.meta)}</div>` : ''}
+        </td>
+      </tr></table>`;
+        return `<table ${TABLE} width="100%" style="margin:4px 0 22px;">
+      <tr><td bgcolor="${a.container}" style="background-color:${a.container};border:1px solid ${a.line};border-bottom:0;border-radius:${s.panelRadius}px ${s.panelRadius}px 0 0;padding:14px 20px;">${heading}</td></tr>
+      <tr><td bgcolor="${C.surfaceLow}" style="background-color:${C.surfaceLow};border:1px solid ${a.line};border-top:0;border-radius:0 0 ${s.panelRadius}px ${s.panelRadius}px;padding:18px 20px 16px;">
+        <table ${TABLE} width="100%">${body}</table>
+      </td></tr>
+    </table>`;
+    },
     steps: (a, s, b) => `<p style="margin:14px 0 10px;font-family:${FONT};font-size:14px;line-height:1.4;font-weight:700;color:${C.onSurface};">${esc(b.title)}</p>
     <table ${TABLE} width="100%" style="margin:0 0 8px;">${b.items
         .map((item, i) => `<tr>

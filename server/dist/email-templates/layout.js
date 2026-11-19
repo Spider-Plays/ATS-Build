@@ -2,7 +2,6 @@ import { brandLockupHtml } from './assets.js';
 import { renderBlocks } from './blocks.js';
 import { fixedShape, msoBottomCornersRow, notMso, pill, topRoundedPanel } from './outlook.js';
 import { ACCENTS, C, FONT, FOOTER_REASON, SUPPORT_EMAIL, TABLE, escapeHtml as esc } from './tokens.js';
-const spacer = (h) => `<div style="height:${h}px;line-height:${h}px;font-size:0;">&nbsp;</div>`;
 function footerHtml(a, audience) {
     return `<p style="margin:0;font-family:${FONT};font-size:12px;line-height:1.7;color:${C.onSurfaceVariant};text-align:center;">
       <strong style="color:${C.onSurface};">Stitch ATS</strong> · Talent Acquisition, IGS<br/>
@@ -34,7 +33,13 @@ function documentHtml(spec, bodyBg, inner) {
       .h1 { font-size: 24px !important; }
       .stack { display: block !important; width: 100% !important; }
       .stack-pad { padding: 0 0 10px 0 !important; }
+      .stack-col { padding: 0 !important; border-left: 0 !important; }
       .hide-sm { display: none !important; }
+      /* Header: logo left / title right on desktop; on phones the title drops below, left-aligned. */
+      .hdr-r { padding: 20px 0 0 0 !important; text-align: left !important; }
+      .hdr-in { float: none !important; margin: 0 !important; }
+      .hdr-text { text-align: left !important; }
+      .hdr-tile { display: none !important; }
     }
   </style>
   <!--[if mso]>
@@ -52,7 +57,8 @@ function documentHtml(spec, bodyBg, inner) {
 </body>
 </html>`;
 }
-const CARD_WIDTH = 600;
+/** Desktop card width. Fluid below this (width:100%), so phones still get a single column. */
+const CARD_WIDTH = 760;
 /** Portal: gradient hero in the audience colour, floating white card. For people outside IGS. */
 function portalLayout(spec, a) {
     const r = 16;
@@ -60,14 +66,14 @@ function portalLayout(spec, a) {
     const bodyBg = '#EBF0F6';
     const eyebrow = pill({ label: spec.eyebrow, fill: a.chip, stroke: a.rule, color: a.soft, fontSize: 11, height: 26, padX: 12, uppercase: true, letterSpacingEm: 0.08 }, `<span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:${a.chip};border:1px solid ${a.rule};font-family:${FONT};font-size:11px;line-height:14px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${a.soft};"><font color="${a.soft}">${esc(spec.eyebrow)}</font></span>`);
     const hero = topRoundedPanel({
-        width: CARD_WIDTH, radius: r, fill: a.heroFrom, gradientTo: a.heroTo, padding: [30, 40, 34, 40],
-        estHeight: spec.subtitle ? 230 : 200, className: 'px',
-        css: `background-color:${a.heroFrom};background-image:linear-gradient(135deg,${a.heroTo} 0%,${a.heroFrom} 100%);padding:30px 40px 34px;border-radius:${r}px ${r}px 0 0;`,
-        html: `${brandLockupHtml(a, { onDark: true })}
-        ${spacer(30)}
+        width: CARD_WIDTH, radius: r, fill: a.heroFrom, gradientTo: a.heroTo, padding: [30, 40, 32, 40],
+        estHeight: spec.subtitle ? 170 : 150, className: 'px',
+        css: `background-color:${a.heroFrom};background-image:linear-gradient(135deg,${a.heroTo} 0%,${a.heroFrom} 100%);padding:30px 40px 32px;border-radius:${r}px ${r}px 0 0;`,
+        html: headerRow(brandLockupHtml(a, { onDark: true }), `<td class="hdr-text" valign="middle" align="right" style="text-align:right;font-family:${FONT};">
         ${eyebrow}
-        <h1 class="h1" style="margin:14px 0 0;font-family:${FONT};font-size:28px;line-height:1.2;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;"><font color="#FFFFFF">${esc(spec.title)}</font></h1>
-        ${spec.subtitle ? `<p style="margin:8px 0 0;font-family:${FONT};font-size:15px;line-height:1.5;color:${a.soft};"><font color="${a.soft}">${esc(spec.subtitle)}</font></p>` : ''}`,
+        <h1 class="h1" style="margin:12px 0 0;font-family:${FONT};font-size:28px;line-height:1.2;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;"><font color="#FFFFFF">${esc(spec.title)}</font></h1>
+        ${spec.subtitle ? `<p style="margin:6px 0 0;font-family:${FONT};font-size:15px;line-height:1.5;color:${a.soft};"><font color="${a.soft}">${esc(spec.subtitle)}</font></p>` : ''}
+      </td>`),
     });
     const inner = `<table ${TABLE} width="100%" bgcolor="${bodyBg}" style="background-color:${bodyBg};"><tr><td class="wrap" align="center" style="padding:40px 16px;">
     <table ${TABLE} width="${CARD_WIDTH}" style="width:100%;max-width:${CARD_WIDTH}px;"><tr><td>
@@ -85,11 +91,24 @@ function portalLayout(spec, a) {
   </td></tr></table>`;
     return documentHtml(spec, bodyBg, inner);
 }
+/**
+ * Every email header: the Stitch | IGS lockup on the left, the title block on the right.
+ * `titleCells` are the <td>s of the right-hand block. On phones (see .hdr-*) the block moves under the logo.
+ */
+function headerRow(lockup, titleCells) {
+    return `<table ${TABLE} width="100%"><tr>
+    <td class="stack" valign="middle" width="42%" style="width:42%;">${lockup}</td>
+    <td class="stack hdr-r" valign="middle" align="right" style="padding-left:16px;">
+      <table ${TABLE} class="hdr-in" align="right"><tr>${titleCells}</tr></table>
+    </td>
+  </tr></table>`;
+}
 function tileHtml(a, tile) {
     const content = tile.top
         ? `<div style="font-size:9.5px;line-height:1;font-weight:800;letter-spacing:0.12em;color:${a.soft};">${esc(tile.top)}</div><div style="margin-top:5px;font-size:${tile.main.length > 3 ? 18 : 24}px;line-height:1;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">${tile.main}</div>`
         : `<div style="font-size:28px;line-height:1;font-weight:800;color:#FFFFFF;">${tile.main}</div>`;
-    return `<td valign="middle" width="64" style="width:64px;padding-right:18px;">
+    // The tile sits at the far right of the title block; phones hide it to keep the stacked header compact.
+    return `<td class="hdr-tile" valign="middle" width="82" style="width:82px;padding-left:18px;">
     ${fixedShape({ width: 64, height: 64, radius: 18, fill: a.primary, html: content }, `<table ${TABLE}><tr><td width="64" height="64" align="center" valign="middle" bgcolor="${a.primary}" style="width:64px;height:64px;background-color:${a.primary};border-radius:18px;font-family:${FONT};text-align:center;">${content}</td></tr></table>`)}
   </td>`;
 }
@@ -99,18 +118,14 @@ function tonalLayout(spec, a) {
     const style = { width: CARD_WIDTH - 64, panelRadius: 14, btnRadius: 12, details: 'list', secondary: 'tonal' };
     const bodyBg = C.surfaceLow;
     const header = topRoundedPanel({
-        width: CARD_WIDTH, radius: r, fill: a.container, padding: [24, 32, 28, 32], estHeight: 190, className: 'px',
-        css: `background-color:${a.container};padding:24px 32px 28px;border-radius:${r - 1}px ${r - 1}px 0 0;`,
-        html: `${brandLockupHtml(a, { onDark: false, scale: 0.8 })}
-        ${spacer(26)}
-        <table ${TABLE} width="100%"><tr>
-          ${spec.tile ? tileHtml(a, spec.tile) : ''}
-          <td valign="middle" style="font-family:${FONT};">
-            <div style="font-size:12px;line-height:1.4;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${a.primary};">${esc(spec.eyebrow)}</div>
-            <h1 class="h1" style="margin:4px 0 0;font-size:24px;line-height:1.25;font-weight:800;letter-spacing:-0.015em;color:${a.onContainer};">${esc(spec.title)}</h1>
-            ${spec.subtitle ? `<div style="margin-top:4px;font-size:14px;line-height:1.45;color:${C.onSurfaceVariant};">${esc(spec.subtitle)}</div>` : ''}
-          </td>
-        </tr></table>`,
+        width: CARD_WIDTH, radius: r, fill: a.container, padding: [26, 32, 26, 32], estHeight: 130, className: 'px',
+        css: `background-color:${a.container};padding:26px 32px 26px;border-radius:${r - 1}px ${r - 1}px 0 0;`,
+        html: headerRow(brandLockupHtml(a, { onDark: false, scale: 0.8 }), `<td class="hdr-text" valign="middle" align="right" style="text-align:right;font-family:${FONT};">
+        <div style="font-size:12px;line-height:1.4;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${a.primary};">${esc(spec.eyebrow)}</div>
+        <h1 class="h1" style="margin:4px 0 0;font-size:24px;line-height:1.25;font-weight:800;letter-spacing:-0.015em;color:${a.onContainer};">${esc(spec.title)}</h1>
+        ${spec.subtitle ? `<div style="margin-top:4px;font-size:14px;line-height:1.45;color:${C.onSurfaceVariant};">${esc(spec.subtitle)}</div>` : ''}
+      </td>
+      ${spec.tile ? tileHtml(a, spec.tile) : ''}`),
     });
     const inner = `<table ${TABLE} width="100%" bgcolor="${bodyBg}" style="background-color:${bodyBg};"><tr><td class="wrap" align="center" style="padding:40px 16px;">
     <table ${TABLE} width="${CARD_WIDTH}" style="width:100%;max-width:${CARD_WIDTH}px;"><tr><td>

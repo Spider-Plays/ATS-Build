@@ -1,0 +1,1 @@
+var e=new Set([`CLOSED`,`ON_HOLD`,`CANCELLED`]);function t(t,n,r){return r===`JOINED`||r===`HIRED`||!n||e.has(t)?`CLOSED`:`ACTIVE`}function n(e){return e===`CLOSED`?`Closed`:`Active`}export{t as n,n as t};

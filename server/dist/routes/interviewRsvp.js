@@ -63,7 +63,7 @@ router.post('/', express.urlencoded({ extended: false, limit: '4kb' }), async (r
         action: parsed.response === 'accept' ? 'INVITE_ACCEPTED' : 'INVITE_DECLINED',
         performedBy: parsed.email,
         performerName: respondentName,
-        details: { email: parsed.email, response: parsed.response, role: isCandidate ? 'Candidate' : 'Panel' },
+        details: { response: parsed.response, role: isCandidate ? 'Candidate' : 'Panel' },
     });
     if (parsed.response === 'decline') {
         await releasePrivateBusyHold(interview.id, parsed.email);

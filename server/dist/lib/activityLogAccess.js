@@ -1,10 +1,13 @@
 import { prisma } from './prisma.js';
+import { RESUME_ACCESSED_ACTION } from './resumeAccessAudit.js';
 import { businessRequirementIdsForStakeholder, canViewBusinessRequirement, } from './businessRequirementAccess.js';
-import { assertCanViewCandidate, buildCandidateListWhere, interviewIdsForInterviewer, INTERVIEWER_VISIBLE_CANDIDATE_ACTIONS, } from './candidateAccess.js';
+import { assertCanViewCandidate, buildCandidateListWhere, canViewCandidate, interviewIdsForInterviewer, INTERVIEWER_VISIBLE_CANDIDATE_ACTIONS, } from './candidateAccess.js';
 import { hasOrgWideAccess, isAdminRole } from './orgAccess.js';
 import { assertCanViewRequirement, requirementIdsForAuth } from './requirementAccess.js';
 async function visibleCandidateIds(auth) {
-    const where = await buildCandidateListWhere(auth, { includeReferralReview: true });
+    // The feed (and the notification bell built from it) stays on the user's own profiles even though
+    // every recruiter can open a co-worker's profile and its activity tab.
+    const where = await buildCandidateListWhere(auth, { includeReferralReview: true, purpose: 'own' });
     const rows = await prisma.candidate.findMany({ where, select: { id: true } });
     return rows.map((r) => r.id);
 }
@@ -165,7 +168,8 @@ async function filterActivityLogsForAuth(auth, logs) {
 export async function listActivityLogsForAuth(auth, limit) {
     const where = await scopedActivityWhere(auth);
     const rows = await prisma.activityLog.findMany({
-        where: { ...where, seed: false },
+        // Resume-access audit rows belong on the candidate's history, not in everyone's feed.
+        where: { AND: [where, { seed: false, action: { not: RESUME_ACCESSED_ACTION } }] },
         orderBy: { timestamp: 'desc' },
         take: limit,
     });
@@ -218,8 +222,7 @@ export async function listActivityLogsForEntity(auth, entityId, limit) {
             take: limit,
         });
     }
-    const candidateIds = await visibleCandidateIds(auth);
-    if (candidateIds.includes(entityId)) {
+    if (await canViewCandidate(auth, entityId)) {
         return prisma.activityLog.findMany({
             where: { entityId, entityType: 'CANDIDATE' },
             orderBy: { timestamp: 'desc' },

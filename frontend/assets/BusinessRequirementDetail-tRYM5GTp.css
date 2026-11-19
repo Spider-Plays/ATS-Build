@@ -1,0 +1,1 @@
+.business-req-detail-grid{gap:1rem;display:grid}@media (width>=768px){.business-req-detail-grid{grid-template-columns:1fr 1fr}}.business-req-detail .detail-card{border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--card);padding:1.25rem}.business-req-detail .detail-card-title{margin-bottom:1rem;font-size:.875rem;font-weight:600}

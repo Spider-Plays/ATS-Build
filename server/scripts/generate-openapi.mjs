@@ -180,7 +180,7 @@ const spec = {
     { name: 'Notifications', description: 'In-app notification read state' },
     { name: 'Assistant', description: 'In-app help assistant' },
     { name: 'Interview RSVP', description: 'Accept/decline links in interview emails (no login; signed token)' },
-    { name: 'Workspace Admin', description: 'Developer and Super Admin controls: email delivery, backups, retention, page publication, feature flags' },
+    { name: 'Workspace Admin', description: 'Developer and Admin controls: email delivery, backups, retention, page publication, feature flags' },
   ],
   paths: {},
   components: {
@@ -192,7 +192,7 @@ const spec = {
       Error: { type: 'object', properties: { error: { type: 'string' }, details: { type: 'object' }, code: { type: 'string' } }, required: ['error'] },
       UserRole: {
         type: 'string',
-        enum: ['SUPER_ADMIN', 'DEVELOPER', 'ADMIN', 'HR_HEAD', 'TA_MANAGER', 'HUMAN_RESOURCE', 'FINANCE_HEAD', 'RECRUITER', 'TEAM_LEAD', 'HIRING_MANAGER', 'ACCOUNT_MANAGER', 'INTERVIEWER', 'CANDIDATE', 'VENDOR', 'EMPLOYEE'],
+        enum: ['ADMIN', 'DEVELOPER', 'HR_HEAD', 'TA_MANAGER', 'HUMAN_RESOURCE', 'FINANCE_HEAD', 'RECRUITER', 'HIRING_MANAGER', 'ACCOUNT_MANAGER', 'INTERVIEWER', 'CANDIDATE', 'VENDOR', 'EMPLOYEE'],
       },
       UserStatus: { type: 'string', enum: ['ACTIVE', 'DISABLED'] },
       ThemePreference: { type: 'string', enum: ['light', 'dark', 'system'] },
@@ -435,11 +435,11 @@ p['/api/auth/reset-password'] = op('post', 'Reset password with token', {
 
 // Users
 p['/api/users'] = {
-  ...jwtOp('get', 'List users', 'ADMIN, HR_HEAD, TA_MANAGER, RECRUITER, TEAM_LEAD, HIRING_MANAGER, INTERVIEWER', {
+  ...jwtOp('get', 'List users', 'ADMIN, HR_HEAD, TA_MANAGER, RECRUITER, HIRING_MANAGER, INTERVIEWER', {
     tags: ['Users'],
     responses: { 200: { description: 'User array', content: { 'application/json': { schema: { type: 'array', items: ref('User') } } } } },
   }),
-  ...jwtOp('post', 'Create staff user', 'SUPER_ADMIN, ADMIN', {
+  ...jwtOp('post', 'Create staff user', 'ADMIN, ADMIN', {
     tags: ['Users'],
     requestBody: { required: true, content: { 'application/json': { schema: ref('CreateUserRequest') } } },
     responses: { 201: { description: 'Created user', content: { 'application/json': { schema: { type: 'object', properties: { user: ref('User'), inviteEmailSent: { type: 'boolean' } } } } } }, 409: errorResponse },
@@ -466,52 +466,52 @@ p['/api/users/me'] = jwtOp('patch', 'Update own profile', 'Any authenticated use
   responses: { 200: { description: 'Updated user', content: { 'application/json': { schema: ref('User') } } } },
 })
 p['/api/users/{id}'] = {
-  ...jwtOp('get', 'Get user by ID', 'SUPER_ADMIN', {
+  ...jwtOp('get', 'Get user by ID', 'ADMIN', {
     tags: ['Users'],
     parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
     responses: { 200: { description: 'User', content: { 'application/json': { schema: ref('User') } } } },
   }),
-  ...jwtOp('patch', 'Update user', 'SUPER_ADMIN', {
+  ...jwtOp('patch', 'Update user', 'ADMIN', {
     tags: ['Users'],
     parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
     requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { name: { type: 'string' }, department: { type: 'string', nullable: true }, phoneNumber: { type: 'string', nullable: true }, address: { type: 'string', nullable: true } } } } } },
     responses: { 200: { description: 'Updated', content: { 'application/json': { schema: ref('User') } } } },
   }),
-  ...jwtOp('delete', 'Delete user', 'SUPER_ADMIN', {
+  ...jwtOp('delete', 'Delete user', 'ADMIN', {
     tags: ['Users'],
     parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
     responses: { 204: { description: 'Deleted' } },
   }),
 }
-p['/api/users/{id}/login-history'] = jwtOp('get', 'User login history', 'SUPER_ADMIN', {
+p['/api/users/{id}/login-history'] = jwtOp('get', 'User login history', 'ADMIN', {
   tags: ['Users'],
   parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
   responses: { 200: { description: 'Login events', content: { 'application/json': { schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, userId: { type: 'string' }, loggedInAt: { type: 'string', format: 'date-time' }, ipAddress: { type: 'string' }, userAgent: { type: 'string' } } } } } } } },
 })
-p['/api/users/{id}/send-password-reset-link'] = jwtOp('post', 'Email password reset link', 'SUPER_ADMIN', {
+p['/api/users/{id}/send-password-reset-link'] = jwtOp('post', 'Email password reset link', 'ADMIN', {
   tags: ['Users'],
   parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
   responses: { 200: { description: 'OK', content: { 'application/json': { schema: ref('OkMessage') } } } },
 })
-p['/api/users/{id}/reset-password'] = jwtOp('post', 'Admin reset password', 'SUPER_ADMIN', {
+p['/api/users/{id}/reset-password'] = jwtOp('post', 'Admin reset password', 'ADMIN', {
   tags: ['Users'],
   parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
   requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { newPassword: { type: 'string', minLength: 12 }, generateTemporary: { type: 'boolean' } } } } } },
   responses: { 200: { description: 'OK', content: { 'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' }, temporaryPassword: { type: 'string' }, message: { type: 'string' } } } } } } },
 })
-p['/api/users/{id}/tags'] = jwtOp('patch', 'Set user feature tags', 'SUPER_ADMIN', {
+p['/api/users/{id}/tags'] = jwtOp('patch', 'Set user feature tags', 'ADMIN', {
   tags: ['Users'],
   parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
   requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['tags'], properties: { tags: { type: 'array', items: { type: 'string' } } } } } } },
   responses: { 200: { description: 'Updated', content: { 'application/json': { schema: ref('User') } } } },
 })
-p['/api/users/{id}/role'] = jwtOp('patch', 'Change user role', 'SUPER_ADMIN', {
+p['/api/users/{id}/role'] = jwtOp('patch', 'Change user role', 'ADMIN', {
   tags: ['Users'],
   parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
   requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['role'], properties: { role: ref('UserRole') } } } } },
   responses: { 200: { description: 'Updated', content: { 'application/json': { schema: ref('User') } } } },
 })
-p['/api/users/{id}/status'] = jwtOp('patch', 'Enable or disable user', 'SUPER_ADMIN', {
+p['/api/users/{id}/status'] = jwtOp('patch', 'Enable or disable user', 'ADMIN', {
   tags: ['Users'],
   parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
   requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['status'], properties: { status: ref('UserStatus') } } } } },
@@ -643,7 +643,7 @@ addPaths([
     }).patch,
   }],
   ['/api/requirements/{id}/hiring-stage', {
-    patch: jwtOp('patch', 'Update hiring stage', 'RECRUITER, TA_MANAGER, TEAM_LEAD', {
+    patch: jwtOp('patch', 'Update hiring stage', 'RECRUITER, TA_MANAGER', {
       tags: ['Requirements'],
       parameters: [idParam],
       requestBody: jsonBody({ type: 'object', required: ['hiringStage'], properties: { hiringStage: ref('HiringStage') } }),
@@ -675,7 +675,7 @@ addPaths([
     }).patch,
   }],
   ['/api/requirements/{id}/approve', {
-    post: jwtOp('post', 'Approve requirement', 'HR_HEAD, SUPER_ADMIN, ADMIN', {
+    post: jwtOp('post', 'Approve requirement', 'HR_HEAD, ADMIN, ADMIN', {
       tags: ['Requirements'],
       parameters: [idParam],
       requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { onBehalfOfHrHead: { type: 'boolean' } } } } } },
@@ -683,7 +683,7 @@ addPaths([
     }).post,
   }],
   ['/api/requirements/{id}/reject', {
-    post: jwtOp('post', 'Reject requirement', 'HR_HEAD, SUPER_ADMIN, ADMIN', {
+    post: jwtOp('post', 'Reject requirement', 'HR_HEAD, ADMIN, ADMIN', {
       tags: ['Requirements'],
       parameters: [idParam],
       requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { onBehalfOfHrHead: { type: 'boolean' } } } } } },
@@ -823,7 +823,7 @@ addPaths([
 
 // Offers
 const offerIdParam = [idParam]
-const offerRoles = 'Offer roles (SUPER_ADMIN, ADMIN, HR_HEAD, TA_MANAGER, RECRUITER, TEAM_LEAD)'
+const offerRoles = 'Offer roles (ADMIN, ADMIN, HR_HEAD, TA_MANAGER, RECRUITER)'
 addPaths([
   ['/api/offers', {
     get: jwtOp('get', 'List offers', offerRoles, { tags: ['Offers'], responses: { 200: arrResp('Offer') } }).get,
@@ -862,11 +862,11 @@ addPaths([
   ['/api/offers/{id}/letter', { get: jwtOp('get', 'Offer letter HTML', offerRoles, { tags: ['Offers'], parameters: offerIdParam, responses: { 200: { description: 'HTML', content: { 'text/html': { schema: { type: 'string' } } } } } }).get }],
   ['/api/offers/{id}/letter/pdf', { get: jwtOp('get', 'Offer letter PDF', offerRoles, { tags: ['Offers'], parameters: offerIdParam, responses: { 200: { description: 'PDF', content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } } } } }).get }],
   ['/api/offers/{id}/submit', { post: jwtOp('post', 'Submit for approval', offerRoles, { tags: ['Offers'], parameters: offerIdParam, responses: { 200: objResp('Offer') } }).post }],
-  ['/api/offers/{id}/approve-hr', { post: jwtOp('post', 'HR approval', 'HR_HEAD, SUPER_ADMIN, ADMIN', { tags: ['Offers'], parameters: offerIdParam, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { comment: { type: 'string' }, reason: { type: 'string' }, onBehalfOfHrHead: { type: 'boolean' } }, required: ['comment'] } } } }, responses: { 200: objResp('Offer') } }).post }],
-  ['/api/offers/{id}/approve-exec', { post: jwtOp('post', 'Executive approval', 'SUPER_ADMIN, ADMIN', { tags: ['Offers'], parameters: offerIdParam, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { comment: { type: 'string' }, reason: { type: 'string' }, onBehalfOfExec: { type: 'boolean' } }, required: ['comment'] } } } }, responses: { 200: objResp('Offer') } }).post }],
+  ['/api/offers/{id}/approve-hr', { post: jwtOp('post', 'HR approval', 'HR_HEAD, ADMIN, ADMIN', { tags: ['Offers'], parameters: offerIdParam, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { comment: { type: 'string' }, reason: { type: 'string' }, onBehalfOfHrHead: { type: 'boolean' } }, required: ['comment'] } } } }, responses: { 200: objResp('Offer') } }).post }],
+  ['/api/offers/{id}/approve-exec', { post: jwtOp('post', 'Executive approval', 'ADMIN, ADMIN', { tags: ['Offers'], parameters: offerIdParam, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { comment: { type: 'string' }, reason: { type: 'string' }, onBehalfOfExec: { type: 'boolean' } }, required: ['comment'] } } } }, responses: { 200: objResp('Offer') } }).post }],
   ['/api/offers/{id}/approve-stage', { post: jwtOp('post', 'Chain stage approval', 'Internal', { tags: ['Offers'], parameters: offerIdParam, requestBody: jsonBody({ type: 'object', required: ['comment'], properties: { comment: { type: 'string' } } }), responses: { 200: objResp('Offer') } }).post }],
   ['/api/offers/{id}/reject', { post: jwtOp('post', 'Reject offer', 'Approvers + Internal', { tags: ['Offers'], parameters: offerIdParam, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { reason: { type: 'string' }, comment: { type: 'string' } } } } } }, responses: { 200: objResp('Offer') } }).post }],
-  ['/api/offers/{id}/rollback-approval', { post: jwtOp('post', 'Rollback approval', 'SUPER_ADMIN', { tags: ['Offers'], parameters: offerIdParam, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { reason: { type: 'string' } } } } } }, responses: { 200: objResp('Offer') } }).post }],
+  ['/api/offers/{id}/rollback-approval', { post: jwtOp('post', 'Rollback approval', 'ADMIN', { tags: ['Offers'], parameters: offerIdParam, requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { reason: { type: 'string' } } } } } }, responses: { 200: objResp('Offer') } }).post }],
   ['/api/offers/{id}/send', { post: jwtOp('post', 'Send offer to candidate', offerRoles, { tags: ['Offers'], parameters: offerIdParam, responses: { 200: objResp('Offer') } }).post }],
   ['/api/offers/{id}/withdraw', { post: jwtOp('post', 'Withdraw offer', offerRoles, { tags: ['Offers'], parameters: offerIdParam, responses: { 200: objResp('Offer') } }).post }],
   ['/api/offers/{id}/negotiate', { post: jwtOp('post', 'Mark negotiation', offerRoles, { tags: ['Offers'], parameters: offerIdParam, responses: { 200: objResp('Offer') } }).post }],
@@ -1051,8 +1051,8 @@ addPaths([
     }).put,
   }],
   ['/api/offer-settings/compensation', {
-    get: jwtOp('get', 'Get compensation config', 'Compensation/letter editors, TA_MANAGER, TEAM_LEAD', { tags: ['Offer Settings'], responses: { 200: { description: 'Config', content: { 'application/json': { schema: ref('CompensationConfig') } } } } }).get,
-    put: jwtOp('put', 'Update compensation config', 'FINANCE_HEAD, SUPER_ADMIN, ADMIN', { tags: ['Offer Settings'], requestBody: { required: true, content: { 'application/json': { schema: ref('CompensationConfig') } } }, responses: { 200: { description: 'Updated config' } } }).put,
+    get: jwtOp('get', 'Get compensation config', 'Compensation/letter editors, TA_MANAGER, ta_operation tag', { tags: ['Offer Settings'], responses: { 200: { description: 'Config', content: { 'application/json': { schema: ref('CompensationConfig') } } } } }).get,
+    put: jwtOp('put', 'Update compensation config', 'FINANCE_HEAD, ADMIN, ADMIN', { tags: ['Offer Settings'], requestBody: { required: true, content: { 'application/json': { schema: ref('CompensationConfig') } } }, responses: { 200: { description: 'Updated config' } } }).put,
   }],
   ['/api/offer-settings/compensation/preview', {
     post: jwtOp('post', 'Preview compensation', 'Compensation editors', {
@@ -1120,7 +1120,7 @@ const routeTable = [
   ['post', '/api/auth/mfa/reset/{userId}', 'Reset a user\'s MFA (they re-enrol at next sign-in)', 'DEVELOPER only', 'MFA', { parameters: [pathParam('userId')] }],
   // Users
   ['post', '/api/users/me/complete-profile', 'Complete own profile after first sign-in', 'Any active user', 'Users'],
-  ['post', '/api/users/{id}/unlock', 'Unlock an account locked by failed sign-in or MFA attempts', 'SUPER_ADMIN', 'Users'],
+  ['post', '/api/users/{id}/unlock', 'Unlock an account locked by failed sign-in or MFA attempts', 'ADMIN', 'Users'],
   // Business requirements and client deals
   ['post', '/api/business-requirements/generate-job-description', 'Draft a job description with AI', 'Business mutate + staff mutate', 'Business Requirements', { requestBody: anyBody }],
   ['get', '/api/client-deals', 'List client deals', 'ACCOUNT_MANAGER, HIRING_MANAGER, ADMIN', 'Client Deals'],
@@ -1157,33 +1157,33 @@ const routeTable = [
   ['get', '/api/referral-review/program', 'Referral validity, service period and bonus tiers', 'Internal', 'Referral Review'],
   ['get', '/api/referral-review/access', 'What the current user may do in the queue', 'Internal', 'Referral Review'],
   ['get', '/api/referral-review/recruiters', 'Recruiters available for assignment', 'Referral reviewers', 'Referral Review'],
-  ['get', '/api/referral-review', 'Referral queue', 'SUPER_ADMIN, ADMIN, HR_HEAD, TA_MANAGER, employee_referral or ta_operation tag', 'Referral Review'],
+  ['get', '/api/referral-review', 'Referral queue', 'ADMIN, ADMIN, HR_HEAD, TA_MANAGER, employee_referral or ta_operation tag', 'Referral Review'],
   ['get', '/api/referral-review/assigned', 'Referrals assigned to me (recruiter)', 'RECRUITER', 'Referral Review'],
-  ['get', '/api/referral-review/bonuses', 'Referral bonus list', 'TA_MANAGER, ADMIN, SUPER_ADMIN', 'Referral Review'],
+  ['get', '/api/referral-review/bonuses', 'Referral bonus list', 'TA_MANAGER, ADMIN, ADMIN', 'Referral Review'],
   ['get', '/api/referral-review/{id}', 'Referral detail', 'Referral queue viewers', 'Referral Review'],
   ['post', '/api/referral-review/{id}/assign', 'Assign to recruiter (emails candidate: shortlisted)', 'Referral reviewers', 'Referral Review', { requestBody: anyBody }],
   ['post', '/api/referral-review/{id}/reject', 'Reject referral (emails candidate: not selected)', 'Referral reviewers', 'Referral Review', { requestBody: anyBody }],
   ['post', '/api/referral-review/{id}/accept', 'Recruiter accepts referral into the pipeline', 'Assigned recruiter', 'Referral Review'],
   ['post', '/api/referral-review/{id}/recruiter-reject', 'Recruiter sends referral to the bank', 'Assigned recruiter', 'Referral Review', { requestBody: anyBody }],
-  ['post', '/api/referral-review/{id}/bonus', 'Grant, cancel or mark bonus paid', 'TA_MANAGER, ADMIN, SUPER_ADMIN', 'Referral Review', { requestBody: anyBody }],
+  ['post', '/api/referral-review/{id}/bonus', 'Grant, cancel or mark bonus paid', 'TA_MANAGER, ADMIN, ADMIN', 'Referral Review', { requestBody: anyBody }],
   // Vendors
-  ['get', '/api/vendors/creation-requests', 'Vendor creation requests (own requests for TA Operation)', 'SUPER_ADMIN, DEVELOPER, TA_MANAGER, ta_operation tag', 'Vendors'],
+  ['get', '/api/vendors/creation-requests', 'Vendor creation requests (own requests for TA Operation)', 'ADMIN, DEVELOPER, TA_MANAGER, ta_operation tag', 'Vendors'],
   ['post', '/api/vendors/creation-requests', 'Request a new vendor; emails TA Managers', 'ta_operation tag', 'Vendors', { requestBody: jsonBody({ type: 'object', required: ['name', 'email', 'contactName'], properties: { name: { type: 'string' }, email: { type: 'string', format: 'email' }, contactName: { type: 'string', description: 'SPOC name' }, phone: { type: 'string' }, notes: { type: 'string' } } }), responses: { 201: { description: 'Created' } } }],
   ['post', '/api/vendors/creation-requests/{id}/decision', 'Approve (→ READY, emails creators) or reject (emails requester)', 'TA_MANAGER (exact; Developer passes)', 'Vendors', { requestBody: jsonBody({ type: 'object', required: ['action', 'reason'], properties: { action: { type: 'string', enum: ['APPROVE', 'REJECT'] }, reason: { type: 'string', minLength: 1 } } }) }],
   ['get', '/api/vendors/{id}/activity-logs', 'Vendor activity', 'Vendor managers', 'Vendors'],
-  ['post', '/api/vendors/{id}/reinvite', 'Re-send vendor portal invite', 'SUPER_ADMIN', 'Vendors'],
-  ['delete', '/api/vendors/{id}', 'Delete vendor', 'SUPER_ADMIN', 'Vendors', { responses: { 204: { description: 'Deleted' } } }],
+  ['post', '/api/vendors/{id}/reinvite', 'Re-send vendor portal invite', 'ADMIN', 'Vendors'],
+  ['delete', '/api/vendors/{id}', 'Delete vendor', 'ADMIN', 'Vendors', { responses: { 204: { description: 'Deleted' } } }],
   ['get', '/api/vendor-onboarding/pending', 'Onboarding packets awaiting review', 'TA_MANAGER, HR_HEAD (exact)', 'Vendor Onboarding'],
   ['get', '/api/vendor-onboarding/vendor/{vendorId}', 'Onboarding packet for a vendor', 'Vendor managers', 'Vendor Onboarding', { parameters: [pathParam('vendorId')] }],
   ['post', '/api/vendor-onboarding/vendor/{vendorId}/decision', 'Approve or return onboarding', 'TA_MANAGER, HR_HEAD (exact)', 'Vendor Onboarding', { parameters: [pathParam('vendorId')], requestBody: anyBody }],
   // Reports
-  ['get', '/api/reports/ta', 'TA report', 'SUPER_ADMIN, ADMIN, HR_HEAD, TA_MANAGER, TEAM_LEAD, RECRUITER', 'Reports'],
+  ['get', '/api/reports/ta', 'TA report', 'ADMIN, ADMIN, HR_HEAD, TA_MANAGER, RECRUITER (org-wide with ta_operation tag)', 'Reports'],
   ['get', '/api/reports/hiring', 'Hiring report', 'Hiring report roles (not RECRUITER)', 'Reports'],
-  ['get', '/api/reports/referrals', 'Employee referral report', 'SUPER_ADMIN, ADMIN, HR_HEAD, TA_MANAGER', 'Reports'],
-  ['get', '/api/reports/vendors', 'Vendor report', 'SUPER_ADMIN, ADMIN, HR_HEAD, TA_MANAGER', 'Reports'],
-  ['get', '/api/open-requisition-report/recipients', 'Daily open requisition report recipients', 'SUPER_ADMIN', 'Reports'],
-  ['put', '/api/open-requisition-report/recipients', 'Set report recipients', 'SUPER_ADMIN', 'Reports', { requestBody: anyBody }],
-  ['post', '/api/open-requisition-report/send', 'Send the report now', 'SUPER_ADMIN', 'Reports'],
+  ['get', '/api/reports/referrals', 'Employee referral report', 'ADMIN, ADMIN, HR_HEAD, TA_MANAGER', 'Reports'],
+  ['get', '/api/reports/vendors', 'Vendor report', 'ADMIN, ADMIN, HR_HEAD, TA_MANAGER', 'Reports'],
+  ['get', '/api/open-requisition-report/recipients', 'Daily open requisition report recipients', 'ADMIN', 'Reports'],
+  ['put', '/api/open-requisition-report/recipients', 'Set report recipients', 'ADMIN', 'Reports', { requestBody: anyBody }],
+  ['post', '/api/open-requisition-report/send', 'Send the report now', 'ADMIN', 'Reports'],
   // Self-service
   ['get', '/api/change-requests/modules', 'Modules a change request can target', 'Self-service access', 'Change Requests'],
   ['get', '/api/change-requests', 'List change requests', 'Self-service access', 'Change Requests'],
@@ -1192,19 +1192,19 @@ const routeTable = [
   ['post', '/api/change-requests/{id}/approve-hr', 'HR approve', 'TA_MANAGER, HR_HEAD', 'Change Requests'],
   ['post', '/api/change-requests/{id}/reject-hr', 'HR reject', 'TA_MANAGER, HR_HEAD', 'Change Requests'],
   ['post', '/api/change-requests/{id}/close', 'Close change request', 'Self-service access', 'Change Requests'],
-  ['post', '/api/change-requests/{id}/approve-admin', 'Admin approve', 'ADMIN, SUPER_ADMIN', 'Change Requests'],
-  ['post', '/api/change-requests/{id}/reject-admin', 'Admin reject', 'ADMIN, SUPER_ADMIN', 'Change Requests'],
+  ['post', '/api/change-requests/{id}/approve-admin', 'Admin approve', 'ADMIN, ADMIN', 'Change Requests'],
+  ['post', '/api/change-requests/{id}/reject-admin', 'Admin reject', 'ADMIN, ADMIN', 'Change Requests'],
   ['post', '/api/change-requests/{id}/developer', 'Developer update', 'DEVELOPER', 'Change Requests', { requestBody: anyBody }],
-  ['delete', '/api/change-requests/{id}', 'Delete change request', 'SUPER_ADMIN, DEVELOPER', 'Change Requests'],
+  ['delete', '/api/change-requests/{id}', 'Delete change request', 'ADMIN, DEVELOPER', 'Change Requests'],
   // Catalogs, market trends, notifications, assistant
   ['get', '/api/cities', 'List cities', 'Any active user', 'Catalogs'],
   ['post', '/api/cities', 'Add city', 'Internal', 'Catalogs', { requestBody: anyBody }],
-  ['patch', '/api/cities/{id}', 'Update city', 'SUPER_ADMIN', 'Catalogs', { requestBody: anyBody }],
-  ['delete', '/api/cities/{id}', 'Delete city', 'SUPER_ADMIN', 'Catalogs'],
-  ['post', '/api/cities/seed-defaults', 'Seed default cities', 'SUPER_ADMIN', 'Catalogs'],
+  ['patch', '/api/cities/{id}', 'Update city', 'ADMIN', 'Catalogs', { requestBody: anyBody }],
+  ['delete', '/api/cities/{id}', 'Delete city', 'ADMIN', 'Catalogs'],
+  ['post', '/api/cities/seed-defaults', 'Seed default cities', 'ADMIN', 'Catalogs'],
   ['get', '/api/dropdown-catalogs', 'Shared dropdown lists', 'Internal', 'Catalogs'],
-  ['put', '/api/dropdown-catalogs', 'Save dropdown lists', 'SUPER_ADMIN', 'Catalogs', { requestBody: anyBody }],
-  ['post', '/api/dropdown-catalogs/reset-defaults', 'Reset dropdown lists', 'SUPER_ADMIN', 'Catalogs'],
+  ['put', '/api/dropdown-catalogs', 'Save dropdown lists', 'ADMIN', 'Catalogs', { requestBody: anyBody }],
+  ['post', '/api/dropdown-catalogs/reset-defaults', 'Reset dropdown lists', 'ADMIN', 'Catalogs'],
   ['get', '/api/market-trends', 'Skill pay bands and city multipliers', 'Market trends page or market_data tag', 'Market Trends'],
   ['post', '/api/market-trends/skills', 'Add skill row', 'Market data editors', 'Market Trends', { requestBody: anyBody }],
   ['put', '/api/market-trends/skills/{id}', 'Update skill row', 'Market data editors', 'Market Trends', { requestBody: anyBody }],
@@ -1215,8 +1215,8 @@ const routeTable = [
   ['get', '/api/assistant/examples', 'Example assistant questions', 'Internal', 'Assistant'],
   ['post', '/api/assistant/ask', 'Ask the assistant (rate-limited)', 'Internal', 'Assistant', { requestBody: anyBody }],
   // Workspace admin
-  ['get', '/api/privacy', 'Retention settings, bounds, groups, last run', 'SUPER_ADMIN, ADMIN, HR_HEAD', 'Workspace Admin'],
-  ['get', '/api/privacy/history', 'Recent retention runs', 'SUPER_ADMIN, ADMIN, HR_HEAD', 'Workspace Admin'],
+  ['get', '/api/privacy', 'Retention settings, bounds, groups, last run', 'ADMIN, ADMIN, HR_HEAD', 'Workspace Admin'],
+  ['get', '/api/privacy/history', 'Recent retention runs', 'ADMIN, ADMIN, HR_HEAD', 'Workspace Admin'],
   ['put', '/api/privacy', 'Save retention settings', 'DEVELOPER only', 'Workspace Admin', { requestBody: anyBody }],
   ['post', '/api/privacy/run', 'Run retention now (dry run unless Live)', 'DEVELOPER only', 'Workspace Admin'],
   ['post', '/api/privacy/preview', 'Count what draft settings would affect', 'DEVELOPER only', 'Workspace Admin', { requestBody: anyBody }],
@@ -1238,8 +1238,8 @@ const routeTable = [
   ['put', '/api/page-publication', 'Publish or unpublish pages', 'DEVELOPER only', 'Workspace Admin', { requestBody: anyBody }],
   ['post', '/api/page-publication/reset', 'Reset page publication', 'DEVELOPER only', 'Workspace Admin'],
   ['get', '/api/feature-flags', 'Feature flags', 'Any active user', 'Workspace Admin'],
-  ['put', '/api/feature-flags', 'Save feature flags', 'SUPER_ADMIN', 'Workspace Admin', { requestBody: anyBody }],
-  ['post', '/api/feature-flags/reset', 'Reset feature flags', 'SUPER_ADMIN', 'Workspace Admin'],
+  ['put', '/api/feature-flags', 'Save feature flags', 'ADMIN', 'Workspace Admin', { requestBody: anyBody }],
+  ['post', '/api/feature-flags/reset', 'Reset feature flags', 'ADMIN', 'Workspace Admin'],
 ]
 for (const [method, path, summary, roles, tag, opts = {}] of routeTable) {
   const params = opts.parameters ?? (path.includes('{id}') ? [{ ...idParam, schema: { type: 'string' } }] : undefined)

@@ -105,73 +105,37 @@ export function passwordResetEmail(p) {
         }),
     };
 }
-export function interviewCandidateEmail(p) {
-    const copy = {
-        scheduled: { subject: `Interview scheduled — ${env.appName}`, eyebrow: 'Interview scheduled', title: 'Your interview is confirmed', lead: 'has been scheduled' },
-        updated: { subject: `Interview updated — ${env.appName}`, eyebrow: 'Interview updated', title: 'Your interview details changed', lead: 'has updated details' },
-        rescheduled: { subject: `Interview rescheduled — ${env.appName}`, eyebrow: 'Interview rescheduled', title: 'Your interview has a new time', lead: 'has been moved to a new time' },
-    }[p.change];
+/** Candidate self-registration: confirm the address before the account is usable. */
+export function emailVerificationEmail(p) {
     return {
-        subject: copy.subject,
+        subject: `Confirm your email for ${env.appName}`,
         html: renderEmail({
             audience: 'candidate',
-            preheader: `Your ${p.type} interview is scheduled for ${p.scheduledAt}.`,
-            eyebrow: copy.eyebrow,
-            title: copy.title,
-            subtitle: `${p.type} · ${p.scheduledAt}`,
+            preheader: `Confirm your email to finish creating your ${env.appName} account.`,
+            eyebrow: 'Confirm your email',
+            title: 'One step to finish signing up',
             blocks: [
-                { type: 'greeting', name: p.candidateName },
-                { type: 'p', html: `Your ${strong(p.type)} interview ${copy.lead}.` },
-                { type: 'details', rows: [['Interview type', p.type], ['Date & time', p.scheduledAt], ...(p.location ? [['Location', p.location]] : [])] },
-                { type: 'actions', items: [
-                        ...(p.meetingLink ? [{ label: 'Join meeting', href: p.meetingLink }] : []),
-                        { label: 'Open candidate portal', href: `${origin()}/login`, variant: p.meetingLink ? 'secondary' : 'primary' },
-                    ] },
-                { type: 'note', html: 'A calendar invite is attached. Accept it to block this time on your Google or Microsoft calendar.' },
+                { type: 'greeting', name: p.name },
+                { type: 'p', html: 'Thanks for registering. Confirm that this email address is yours to finish setting up your account. This link expires in <strong>24 hours</strong>.' },
+                { type: 'actions', items: [{ label: 'Confirm email', href: p.verifyUrl }] },
+                { type: 'note', html: 'If you did not create an account, you can safely ignore this email.' },
+                { type: 'fallback', url: p.verifyUrl },
             ],
         }),
     };
 }
-export function interviewerAssignedEmail(p) {
+/** Sent from Admin → Microsoft 365 to check the sender mailbox. */
+export function m365TestEmail() {
     return {
-        subject: `${p.headline} — ${env.appName}`,
+        subject: `${env.appName} — Microsoft 365 test email`,
         html: renderEmail({
             audience: 'staff',
-            preheader: `You’re on the panel for ${p.candidateName}, ${p.scheduledAt}.`,
-            eyebrow: 'Interview panel',
-            title: p.headline,
-            subtitle: `${p.candidateName} · ${p.type}`,
-            tile: { top: 'PANEL', main: initials(p.candidateName) },
+            eyebrow: 'Connection test',
+            title: 'Microsoft 365 connected',
+            tile: { main: '&#10003;' },
             blocks: [
-                { type: 'greeting', name: p.recipientName },
-                { type: 'p', html: `You are assigned to interview ${strong(p.candidateName)}.` },
-                { type: 'details', rows: [['Candidate', p.candidateName], ['Interview type', p.type], ['Date & time', p.scheduledAt], ...(p.location ? [['Location', p.location]] : [])] },
-                { type: 'actions', items: [
-                        ...(p.meetingLink ? [{ label: 'Join meeting', href: p.meetingLink }] : []),
-                        { label: `Open in ${env.appName}`, href: `${origin()}/interviews`, variant: p.meetingLink ? 'secondary' : 'primary' },
-                    ] },
-                { type: 'note', html: 'A calendar invite is attached. Accept it to block this time on your Google or Microsoft calendar.' },
-            ],
-        }),
-    };
-}
-export function interviewCancelledEmail(p) {
-    return {
-        subject: `Interview cancelled — ${env.appName}`,
-        html: renderEmail({
-            audience: p.audience,
-            preheader: `The ${p.type} interview on ${p.scheduledAt} has been cancelled.`,
-            eyebrow: 'Interview cancelled',
-            title: p.audience === 'candidate' ? 'Your interview has been cancelled' : 'Interview cancelled',
-            subtitle: p.candidateName ? `${p.candidateName} · ${p.type}` : p.type,
-            tile: { main: '&#10005;' },
-            blocks: [
-                { type: 'greeting', name: p.recipientName },
-                { type: 'p', html: `The ${strong(p.type)} interview scheduled for ${strong(p.scheduledAt)} has been cancelled.` },
-                p.candidateName ? { type: 'details', rows: [['Candidate', p.candidateName]] } : null,
-                p.audience === 'candidate'
-                    ? { type: 'callout', tone: 'neutral', title: 'Your calendar will update automatically', html: 'The attached calendar update removes the event. Your recruiter will be in touch about next steps.' }
-                    : { type: 'note', html: 'The attached calendar update removes the event from your calendar.' },
+                { type: 'p', html: `This is a test message from ${strong(env.appName)}.` },
+                { type: 'callout', tone: 'success', title: 'Delivery works', html: 'If you received this email, your Azure app registration and sender mailbox are configured correctly.' },
             ],
         }),
     };
@@ -251,7 +215,7 @@ export function offerOutcomeEmail(p) {
     };
 }
 // ── Candidates ──
-const CANDIDATE_STATUS_MESSAGES = {
+export const CANDIDATE_STATUS_MESSAGES = {
     TO_BE_SCREENED: 'Your profile has been received and is under review for this role.',
     SCREEN_SELECT: 'You have been shortlisted for further review.',
     SCREEN_REJECT: 'Thank you for your interest. After careful review, we will not be moving forward at this time.',
@@ -316,9 +280,8 @@ export function candidateStatusEmail(p) {
     };
 }
 export function jobDescriptionEmail(p) {
+    // The client is never named to the candidate.
     const rows = [['Role', p.jobTitle]];
-    if (p.client)
-        rows.push(['Client', p.client]);
     if (p.jobCode)
         rows.push(['Job code', p.jobCode]);
     return {
@@ -328,80 +291,13 @@ export function jobDescriptionEmail(p) {
             preheader: `The job description for ${p.jobTitle}.`,
             eyebrow: 'Job description',
             title: p.jobTitle,
-            subtitle: [p.client, p.jobCode].filter(Boolean).join(' · ') || undefined,
+            subtitle: p.jobCode || undefined,
             blocks: [
                 { type: 'greeting', name: p.candidateName },
                 { type: 'p', html: `Please find the job description for ${strong(p.jobTitle)} below.` },
                 { type: 'details', rows },
-                { type: 'document', label: 'Job description', text: p.jobDescription },
-                { type: 'actions', items: [{ label: 'Open candidate portal', href: `${origin()}/login` }] },
-            ],
-        }),
-    };
-}
-export function newCandidateNotificationEmail(p) {
-    const submittedBy = p.submittedBy ?? p.vendorName ?? p.referrerName;
-    const role = `${p.jobTitle}${p.jobCode ? ` · ${p.jobCode}` : ''}`;
-    return {
-        subject: `New candidate — ${p.candidateName}`,
-        html: renderEmail({
-            audience: 'staff',
-            preheader: `A new profile for ${p.jobTitle} is ready for review.`,
-            eyebrow: 'New candidate',
-            title: 'New candidate submitted',
-            subtitle: role,
-            tile: { top: 'NEW', main: initials(p.candidateName) },
-            blocks: [
-                { type: 'greeting', name: p.recipientName },
-                { type: 'p', html: 'A new candidate profile is ready for review.' },
-                { type: 'person', initials: initials(p.candidateName), name: p.candidateName, meta: p.candidateEmail, chips: [{ tone: 'info', label: p.source }] },
-                { type: 'details', rows: [['Role', role], ['Source', p.source], ...(submittedBy ? [['Submitted by', submittedBy]] : [])] },
-                { type: 'actions', items: [{ label: 'Review profile', href: `${origin()}/candidates` }] },
-            ],
-        }),
-    };
-}
-// ── Referrals ──
-export function referralSubmittedEmail(p) {
-    const portalUrl = `${origin()}/referral-portal/dashboard`;
-    return {
-        subject: `Referral submitted — ${env.appName}`,
-        html: renderEmail({
-            audience: 'referral',
-            preheader: `Thanks for referring ${p.candidateName} for ${p.jobTitle}.`,
-            eyebrow: 'Referral submitted',
-            title: 'Thanks for your referral',
-            subtitle: `${p.candidateName} · ${p.jobTitle}`,
-            blocks: [
-                { type: 'greeting', name: p.referrerName },
-                { type: 'p', html: `Your referral for ${strong(p.candidateName)} has been submitted for ${strong(p.jobTitle)}${p.jobCode ? ` (${esc(p.jobCode)})` : ''}.` },
-                { type: 'stepper', steps: ['Referred', 'Screening', 'Interview', 'Offer', 'Joined'], current: 0 },
-                { type: 'p', html: 'We’ll let you know when their status changes.' },
-                { type: 'actions', items: [{ label: 'View referral portal', href: portalUrl }] },
-            ],
-        }),
-    };
-}
-export function referralStatusEmail(p) {
-    const joined = p.status === 'JOINED' || p.status === 'HIRED';
-    const headline = joined ? 'Referral joined' : 'Referral update';
-    return {
-        subject: `${headline} — ${env.appName}`,
-        html: renderEmail({
-            audience: 'referral',
-            preheader: joined ? `Great news. ${p.candidateName} has joined.` : `An update on your referral for ${p.jobTitle}.`,
-            eyebrow: headline,
-            title: joined ? `${p.candidateName} has joined IGS` : 'An update on your referral',
-            subtitle: `${p.candidateName} · ${p.jobTitle}`,
-            blocks: [
-                { type: 'greeting', name: p.referrerName },
-                joined
-                    ? { type: 'p', html: `Great news — ${strong(p.candidateName)} has joined for ${strong(p.jobTitle)}. Thank you for the referral.` }
-                    : { type: 'p', html: `${strong(p.candidateName)}’s application for ${strong(p.jobTitle)} was not selected.` },
-                joined
-                    ? { type: 'person', initials: initials(p.candidateName), name: p.candidateName, meta: p.jobTitle, chips: [{ tone: 'success', label: 'Joined' }] }
-                    : { type: 'callout', tone: 'neutral', title: 'Keep them coming', html: 'Thank you for thinking of us. Good referrals are how we find great people.' },
-                { type: 'actions', items: [{ label: 'View referral portal', href: `${origin()}/referral-portal/dashboard` }] },
+                { type: 'document', label: 'Job description', text: p.jobDescription, meta: [p.jobTitle, p.jobCode].filter(Boolean).join(' · ') },
+                p.hasPortalAccount && { type: 'actions', items: [{ label: 'Open candidate portal', href: `${origin()}/login` }] },
             ],
         }),
     };

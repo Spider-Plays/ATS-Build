@@ -6,24 +6,56 @@ import { logActivity, logCandidateInterviewActivity } from '../services/activity
 import { INTERNAL_ROLES, INTERVIEW_SCHEDULERS } from '../lib/roles.js';
 import { notifyInterviewCancelled, notifyInterviewScheduled, notifyInterviewUpdated, prepareInterviewCalendar, } from '../lib/emailDispatch.js';
 import { assertCanScheduleStage, assertCandidateInInterviewStage, assertInterviewerIdsAllowedForStage, ScheduleStageError } from '../lib/interviewPlan.js';
-import { assertCanMutateCandidate, assertCanViewCandidate, assertCanViewInterview, buildInterviewListWhere, CandidateAccessError, } from '../lib/candidateAccess.js';
+import { assertCanManageInterview, assertCanScheduleForCandidate, canManageAllInterviews, assertCanViewCandidate, assertCanViewInterview, buildInterviewListWhere, CandidateAccessError, } from '../lib/candidateAccess.js';
 import { loadCandidateResume } from '../lib/candidateResume.js';
 import { isAdditionalPlanStageOrder, listInterviewPanelLevels, } from '../lib/interviewPanelCatalog.js';
 import { requirementIdsForAuth } from '../lib/requirementAccess.js';
+import { previewInterviewInvites, syncInterviewMeetingOptions } from '../lib/interviewCalendar.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser, requireRoles(...INTERNAL_ROLES, 'ACCOUNT_MANAGER'));
 /** Meeting links are shown as buttons to candidates and panel members, so only http(s) URLs are stored. */
 function invalidMeetingLink(value) {
     if (value == null || value === '')
         return false;
-    return typeof value !== 'string' || !/^https?:\/\/[^\s"'<>]+$/i.test(value.trim());
+    return typeof value !== 'string' || !/^https:\/\/[^\s"'<>]+$/i.test(value.trim());
+}
+/** Interviews can't be booked in the past (1-minute grace for slow submits). */
+function isPastTime(value) {
+    if (typeof value !== 'string' || !value)
+        return false;
+    const t = new Date(value).getTime();
+    return Number.isFinite(t) && t < Date.now() - 60_000;
 }
 function interviewEndTime(scheduledAt, durationMinutes) {
     const end = new Date(scheduledAt);
     end.setMinutes(end.getMinutes() + (durationMinutes ?? 60));
     return end;
 }
+const EMAIL_RE = /^[^s@]+@[^s@]+.[^s@]+$/;
+/**
+ * Optional attendees from the scheduling form: directory users by id and outside email addresses.
+ * Returns undefined for a field the body leaves out, so a PATCH keeps what is saved.
+ */
+function parseOptionalAttendees(body, panelIds = []) {
+    const ids = Array.isArray(body.optionalAttendeeIds)
+        ? JSON.stringify([...new Set(body.optionalAttendeeIds.filter((id) => typeof id === 'string' && id.trim() !== ''))]
+            .filter((id) => !panelIds.includes(id))
+            .slice(0, 25))
+        : undefined;
+    const emails = Array.isArray(body.optionalAttendeeEmails)
+        ? JSON.stringify([...new Set(body.optionalAttendeeEmails
+                .filter((e) => typeof e === 'string')
+                .map((e) => e.trim().toLowerCase())
+                .filter((e) => e.length <= 254 && EMAIL_RE.test(e)))].slice(0, 25))
+        : undefined;
+    return { ids, emails };
+}
 function interviewDetailsWillChange(body, existing) {
+    const optional = parseOptionalAttendees(body);
+    if (optional.ids !== undefined && optional.ids !== (existing.optionalAttendeeIds ?? '[]'))
+        return true;
+    if (optional.emails !== undefined && optional.emails !== (existing.optionalAttendeeEmails ?? '[]'))
+        return true;
     if (body.scheduledAt !== undefined && new Date(String(body.scheduledAt)).getTime() !== existing.scheduledAt.getTime()) {
         return true;
     }
@@ -56,7 +88,8 @@ async function markPastScheduledAsCompleted(rows) {
     const completedIds = new Set(toComplete.map((r) => r.id));
     return rows.map((r) => completedIds.has(r.id) ? { ...r, status: 'COMPLETED' } : r);
 }
-async function enrichInterviews(rows) {
+async function enrichInterviews(rows, auth) {
+    const manageAll = auth ? await canManageAllInterviews(auth) : false;
     const normalized = await markPastScheduledAsCompleted(rows);
     const interviewIds = normalized.map((r) => r.id);
     const candidateIds = [...new Set(normalized.map((r) => r.candidateId))];
@@ -81,6 +114,7 @@ async function enrichInterviews(rows) {
                 email: true,
                 resumeUrl: true,
                 resumeFileName: true,
+                createdBy: true,
             },
         }),
         interviewIds.length > 0
@@ -135,6 +169,10 @@ async function enrichInterviews(rows) {
             candidateHasResume: !!(c?.resumeUrl || c?.resumeFileName),
             hasFeedback: !!fb,
             feedbackRecommendation: fb?.recommendation,
+            // Reschedule / cancel: TA Operation on anything; others on what they organised or their own candidates.
+            viewerCanManage: auth
+                ? manageAll || row.scheduledBy === auth.userId || c?.createdBy === auth.userId
+                : undefined,
         };
     });
 }
@@ -173,7 +211,7 @@ router.get('/', async (req, res) => {
         where: listWhere,
         orderBy: { scheduledAt: 'desc' },
     });
-    res.json(await enrichInterviews(rows));
+    res.json(await enrichInterviews(rows, req.auth));
 });
 router.get('/by-candidate/:candidateId', async (req, res) => {
     try {
@@ -194,7 +232,7 @@ router.get('/by-candidate/:candidateId', async (req, res) => {
         },
         orderBy: { scheduledAt: 'desc' },
     });
-    res.json(await enrichInterviews(rows));
+    res.json(await enrichInterviews(rows, req.auth));
 });
 router.get('/:id/candidate-resume', async (req, res) => {
     try {
@@ -235,22 +273,94 @@ router.get('/:id', async (req, res) => {
         }
         throw err;
     }
-    const [enriched] = await enrichInterviews([row]);
+    const [enriched] = await enrichInterviews([row], req.auth);
     res.json(enriched);
 });
-router.post('/', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res) => {
+/** Renders the candidate and panel invites for the scheduling form. Nothing is saved or sent. */
+/**
+ * Recruiters and TA Managers schedule; TA Operation tag holders may too, whatever their role, so
+ * they can cover a colleague who is away. Admin stays excluded (Developer always passes).
+ */
+function requireInterviewScheduler(req, res, next) {
+    if (req.auth?.tags?.includes('ta_operation'))
+        return next();
+    return requireExactRoles(...INTERVIEW_SCHEDULERS)(req, res, next);
+}
+router.post('/invite-preview', requireExactRoles(), async (req, res) => {
+    // Developer only: requireExactRoles() with no roles lets just the Developer through.
+    const body = req.body ?? {};
+    const candidateId = typeof body.candidateId === 'string' ? body.candidateId : '';
+    const interviewId = typeof body.interviewId === 'string' && body.interviewId ? body.interviewId : undefined;
+    try {
+        if (interviewId)
+            await assertCanManageInterview(req.auth, interviewId);
+        else
+            await assertCanScheduleForCandidate(req.auth, candidateId);
+    }
+    catch (err) {
+        if (err instanceof CandidateAccessError)
+            return res.status(403).json({ error: err.message });
+        throw err;
+    }
+    const candidate = await prisma.candidate.findUnique({ where: { id: candidateId }, select: { requirementId: true } });
+    const existing = interviewId
+        ? await prisma.interview.findUnique({ where: { id: interviewId }, select: { candidateId: true, requirementId: true } })
+        : null;
+    if (interviewId && existing?.candidateId !== candidateId)
+        return res.status(404).json({ error: 'Interview not found' });
+    const requirementId = existing?.requirementId ?? candidate?.requirementId;
+    if (!requirementId)
+        return res.status(400).json({ error: 'Candidate is not linked to a job requirement' });
+    const scheduledAt = new Date(typeof body.scheduledAt === 'string' && body.scheduledAt ? body.scheduledAt : Date.now());
+    if (Number.isNaN(scheduledAt.getTime()))
+        return res.status(400).json({ error: 'Invalid date and time' });
+    if (!interviewId && isPastTime(body.scheduledAt)) {
+        return res.status(400).json({ error: 'Date and time cannot be in the past' });
+    }
+    const stage = typeof body.planStageId === 'string' && body.planStageId
+        ? await prisma.interviewPlanStage.findUnique({ where: { id: body.planStageId }, select: { name: true, interviewType: true } })
+        : null;
+    const interviewerIds = (Array.isArray(body.interviewerIds) ? body.interviewerIds : [])
+        .filter((id) => typeof id === 'string')
+        .slice(0, 25);
+    const online = body.createOnlineMeeting !== false;
+    const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+    const meetingLink = online && !invalidMeetingLink(body.meetingLink) ? text(body.meetingLink, 2000) || null : null;
+    const duration = Number(body.duration);
+    const preview = await previewInterviewInvites({
+        interviewId,
+        candidateId,
+        requirementId,
+        type: stage?.interviewType ?? (typeof body.type === 'string' ? body.type : 'TECHNICAL'),
+        stageName: stage?.name,
+        scheduledAt,
+        duration: Number.isFinite(duration) && duration > 0 ? Math.min(duration, 600) : null,
+        meetingLink,
+        location: online ? null : text(body.location, 300) || null,
+        description: text(body.description, 4000) || null,
+        interviewerIds: JSON.stringify(interviewerIds),
+        optionalAttendeeIds: parseOptionalAttendees(body, interviewerIds).ids ?? '[]',
+        optionalAttendeeEmails: parseOptionalAttendees(body).emails ?? '[]',
+        online,
+    });
+    res.json(preview);
+});
+router.post('/', requireInterviewScheduler, async (req, res) => {
     const body = req.body;
+    if (isPastTime(body.scheduledAt)) {
+        return res.status(400).json({ error: 'Date and time cannot be in the past' });
+    }
     const planStageId = typeof body.planStageId === 'string' ? body.planStageId : '';
     if (!planStageId) {
         return res.status(400).json({ error: 'Interview stage is required' });
     }
     if (invalidMeetingLink(body.meetingLink)) {
-        return res.status(400).json({ error: 'Meeting link must be an http(s) URL' });
+        return res.status(400).json({ error: 'Meeting link must start with https://' });
     }
     // The scheduler becomes able to view this interview (and the candidate's resume through it),
     // so they must already have access to the candidate.
     try {
-        await assertCanMutateCandidate(req.auth, String(body.candidateId ?? ''));
+        await assertCanScheduleForCandidate(req.auth, String(body.candidateId ?? ''));
     }
     catch (err) {
         if (err instanceof CandidateAccessError)
@@ -270,6 +380,9 @@ router.post('/', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res) =>
         const locationRaw = typeof body.location === 'string' ? body.location.trim() : '';
         const meetingLink = createOnlineMeeting ? meetingLinkRaw || null : null;
         const location = createOnlineMeeting ? null : locationRaw || null;
+        // Teams options only mean something for an online meeting.
+        const recordAutomatically = createOnlineMeeting && body.recordAutomatically === true;
+        const allowEveryoneToPresent = createOnlineMeeting && body.allowEveryoneToPresent === true;
         const row = await prisma.interview.create({
             data: {
                 candidateId: body.candidateId,
@@ -284,6 +397,10 @@ router.post('/', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res) =>
                 duration: body.duration ?? stage.defaultDuration,
                 location,
                 description: body.description,
+                recordAutomatically,
+                allowEveryoneToPresent,
+                optionalAttendeeIds: parseOptionalAttendees(body, interviewerIds).ids ?? '[]',
+                optionalAttendeeEmails: parseOptionalAttendees(body).emails ?? '[]',
             },
         });
         await sendScheduledAndRespond(res, row, body, req, { createOnlineMeeting });
@@ -335,15 +452,15 @@ async function sendScheduledAndRespond(res, row, body, req, calendarOptions) {
             type: row.type,
         },
     });
-    const [enriched] = await enrichInterviews([synced]);
+    const [enriched] = await enrichInterviews([synced], req.auth);
     res.status(201).json(enriched);
 }
-router.patch('/:id', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res) => {
+router.patch('/:id', requireInterviewScheduler, async (req, res) => {
     const existing = await prisma.interview.findUnique({ where: { id: req.params.id } });
     if (!existing)
         return res.status(404).json({ error: 'Not found' });
     try {
-        await assertCanViewInterview(req.auth, req.params.id);
+        await assertCanManageInterview(req.auth, req.params.id);
     }
     catch (err) {
         if (err instanceof CandidateAccessError) {
@@ -357,11 +474,16 @@ router.patch('/:id', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res
     }
     const body = req.body;
     if (invalidMeetingLink(body.meetingLink)) {
-        return res.status(400).json({ error: 'Meeting link must be an http(s) URL' });
+        return res.status(400).json({ error: 'Meeting link must start with https://' });
+    }
+    if (body.scheduledAt !== undefined &&
+        new Date(String(body.scheduledAt)).getTime() !== existing.scheduledAt.getTime() &&
+        isPastTime(body.scheduledAt)) {
+        return res.status(400).json({ error: 'Date and time cannot be in the past' });
     }
     if (body.candidateId !== undefined && body.candidateId !== existing.candidateId) {
         try {
-            await assertCanMutateCandidate(req.auth, String(body.candidateId));
+            await assertCanScheduleForCandidate(req.auth, String(body.candidateId));
         }
         catch (err) {
             if (err instanceof CandidateAccessError)
@@ -437,9 +559,29 @@ router.patch('/:id', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res
         data.location = body.location || null;
     if (body.description !== undefined)
         data.description = body.description || null;
+    {
+        const panelIds = Array.isArray(body.interviewerIds)
+            ? body.interviewerIds.filter((id) => typeof id === 'string')
+            : JSON.parse(existing.interviewerIds || '[]');
+        const optional = parseOptionalAttendees(body, panelIds);
+        if (optional.ids !== undefined)
+            data.optionalAttendeeIds = optional.ids;
+        if (optional.emails !== undefined)
+            data.optionalAttendeeEmails = optional.emails;
+    }
+    if (typeof body.recordAutomatically === 'boolean')
+        data.recordAutomatically = body.recordAutomatically;
+    if (typeof body.allowEveryoneToPresent === 'boolean') {
+        data.allowEveryoneToPresent = body.allowEveryoneToPresent;
+    }
     if (body.createOnlineMeeting === false) {
         data.meetingLink = null;
+        data.recordAutomatically = false;
+        data.allowEveryoneToPresent = false;
     }
+    const meetingOptionsChanged = (data.recordAutomatically !== undefined && data.recordAutomatically !== existing.recordAutomatically) ||
+        (data.allowEveryoneToPresent !== undefined &&
+            data.allowEveryoneToPresent !== existing.allowEveryoneToPresent);
     if (interviewDetailsWillChange(body, existing)) {
         data.calendarSequence = existing.calendarSequence + 1;
     }
@@ -454,6 +596,7 @@ router.patch('/:id', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res
             : Boolean(existing.meetingLink);
         synced = await prepareInterviewCalendar(row, {
             createOnlineMeeting,
+            ...(meetingOptionsChanged ? { applyMeetingOptions: true } : {}),
         });
         notifyInterviewUpdated({
             id: synced.id,
@@ -470,6 +613,13 @@ router.patch('/:id', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res
             calendarSequence: synced.calendarSequence,
             planStageId: synced.planStageId,
         }, { rescheduled });
+    }
+    else if (meetingOptionsChanged) {
+        // Only recording / presenter options changed: update the Teams meeting, send no new invites.
+        await syncInterviewMeetingOptions(row.id, row.meetingLink, {
+            recordAutomatically: row.recordAutomatically,
+            allowEveryoneToPresent: row.allowEveryoneToPresent,
+        });
     }
     const stage = row.planStageId
         ? await prisma.interviewPlanStage.findUnique({ where: { id: row.planStageId } })
@@ -496,15 +646,15 @@ router.patch('/:id', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res
             type: row.type,
         },
     });
-    const [enriched] = await enrichInterviews([synced]);
+    const [enriched] = await enrichInterviews([synced], req.auth);
     res.json(enriched);
 });
-router.patch('/:id/status', requireExactRoles(...INTERVIEW_SCHEDULERS), async (req, res) => {
+router.patch('/:id/status', requireInterviewScheduler, async (req, res) => {
     const existing = await prisma.interview.findUnique({ where: { id: req.params.id } });
     if (!existing)
         return res.status(404).json({ error: 'Not found' });
     try {
-        await assertCanViewInterview(req.auth, req.params.id);
+        await assertCanManageInterview(req.auth, req.params.id);
     }
     catch (err) {
         if (err instanceof CandidateAccessError) {
@@ -561,7 +711,7 @@ router.patch('/:id/status', requireExactRoles(...INTERVIEW_SCHEDULERS), async (r
             },
         });
     }
-    const [enriched] = await enrichInterviews([row]);
+    const [enriched] = await enrichInterviews([row], req.auth);
     res.json(enriched);
 });
 router.delete('/:id', requireRoles('ADMIN'), async (req, res) => {

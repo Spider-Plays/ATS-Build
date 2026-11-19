@@ -1,0 +1,1 @@
+import{t as e}from"./index-Bu9u27D5.js";function t(){return e(e=>e.requestConfirm)}export{t};

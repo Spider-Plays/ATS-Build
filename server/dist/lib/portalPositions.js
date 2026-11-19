@@ -58,8 +58,12 @@ export function mapPortalPosition(r) {
         updatedAt: r.updatedAt.toISOString(),
     };
 }
-/** Public careers listings must not expose client names. */
+/**
+ * Public careers listings must not expose internal requisition data: the client name,
+ * the internal priority (hiring urgency), or the raw salaryBand budget figure. Fill
+ * progress (filled/openings) stays, so candidates can still see how many roles are open.
+ */
 export function mapPublicCareersPosition(r) {
-    const { client: _client, ...position } = mapPortalPosition(r);
+    const { client: _client, priority: _priority, salaryBand: _salaryBand, ...position } = mapPortalPosition(r);
     return position;
 }

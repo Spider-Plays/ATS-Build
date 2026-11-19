@@ -25,7 +25,7 @@
   Overwrite existing resume files on disk.
 
 .PARAMETER CreatedBy
-  User id used when recruiter email is not found in ATS (defaults to first SUPER_ADMIN).
+  User id used when recruiter email is not found in ATS (defaults to first ADMIN).
 
 .EXAMPLE
   .\scripts\migrate-sharepoint.ps1 -ZipPath "$env:USERPROFILE\Desktop\data.zip" -DryRun

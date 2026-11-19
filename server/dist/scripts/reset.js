@@ -8,6 +8,8 @@
  *   demo               Clear demo/mock data (keep real QA users + catalogs)
  *   keep-users         Wipe hiring data, keep all users
  *   keep-admin    Keep one ADMIN only
+ *   truncate [tables...] [--drop] [--list]
+ *                 Empty (or drop) every table, or only the named tables
  */
 import '../config/loadEnv.js';
 import { prisma } from '../lib/prisma.js';
@@ -35,6 +37,12 @@ const COMMANDS = [
         description: 'Keep one ADMIN; delete everything else',
         run: async (argv) => (await import('./reset/keepAdmin.js')).run(argv),
     },
+    {
+        name: 'truncate',
+        aliases: ['delete', 'drop'],
+        description: 'Empty every table, or only named tables (--drop to drop, --list to inspect)',
+        run: async (argv) => (await import('./reset/truncate.js')).run(argv),
+    },
 ];
 function printHelp() {
     console.log(`Usage: npm run db:reset -- <command> [flags...]
@@ -50,11 +58,16 @@ Env confirms (required for most commands):
   demo                CONFIRM_DEMO_CLEAR=yes
   keep-users          CONFIRM_WIPE_KEEP_USERS=yes
   keep-admin     CONFIRM_PRODUCTION_RESET=yes
+  truncate            CONFIRM_TRUNCATE=yes (local DB only)
 
 Examples:
   npm run db:reset -- all
   $env:CONFIRM_DEMO_CLEAR='yes'; npm run db:reset -- demo
   $env:CONFIRM_WIPE_KEEP_USERS='yes'; npm run db:reset -- keep-users
+  npm run db:reset -- truncate --list
+  $env:CONFIRM_TRUNCATE='yes'; npm run db:reset -- truncate
+  $env:CONFIRM_TRUNCATE='yes'; npm run db:reset -- truncate Candidate Offer
+  $env:CONFIRM_TRUNCATE='yes'; npm run db:reset -- truncate --drop
 `);
 }
 async function main() {

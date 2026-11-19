@@ -4,7 +4,6 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 model User {
@@ -429,8 +428,31 @@ model Candidate {
   anonymizedAt           DateTime?
   /// Retention group that triggered the anonymisation (unsuccessful, stale, hired, ...).
   retentionGroup         String?
+  /// Start of the current owner's 90-day lock (null = createdAt). Reset when a profile request is approved.
+  ownedSince             DateTime?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+}
+
+/// A recruiter asking the owning recruiter to hand over a candidate profile after its lock period.
+model ProfileTransferRequest {
+  id           String    @id @default(cuid())
+  candidateId  String
+  requestedBy  String
+  /// Owner (Candidate.createdBy) when the request was raised.
+  ownerId      String
+  /// PENDING, APPROVED, REJECTED, CANCELLED
+  status       String    @default("PENDING")
+  requestNote  String?
+  decisionNote String?
+  decidedBy    String?
+  decidedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([candidateId])
+  @@index([ownerId, status])
+  @@index([requestedBy, status])
 }
 
 model InterviewPlan {
@@ -471,6 +493,14 @@ model Interview {
   description       String?
   calendarEventId   String?
   calendarSequence  Int      @default(0)
+  /** Teams meeting option: start recording automatically when the meeting begins. */
+  recordAutomatically    Boolean @default(false)
+  /** Teams meeting option: anyone in the meeting can present / share their screen. */
+  allowEveryoneToPresent Boolean @default(false)
+  /** Optional attendees (user ids, JSON array): invited to the meeting but not on the panel and give no feedback. */
+  optionalAttendeeIds    String  @default("[]")
+  /** Optional attendees outside the user directory (email addresses, JSON array). */
+  optionalAttendeeEmails String  @default("[]")
   createdAt         DateTime @default(now())
   planStage      InterviewPlanStage? @relation(fields: [planStageId], references: [id], onDelete: SetNull)
 }

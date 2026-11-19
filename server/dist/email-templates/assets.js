@@ -3,7 +3,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EMBEDDED_IGS_LOGO_ON_DARK_PNG, EMBEDDED_IGS_LOGO_PNG, EMBEDDED_STITCH_MARK_PNG } from './logos.generated.js';
 import { fixedShape } from './outlook.js';
-import { C, FONT, TABLE } from './tokens.js';
+import { EMAIL_LOCKUPS } from './lockups.generated.js';
+import { ACCENTS, C, FONT, TABLE } from './tokens.js';
 /** Inline (CID) images referenced by email HTML; attached by sendHtmlEmail. */
 export const STITCH_MARK_CID = 'stitch-mark';
 export const IGS_LOGO_ON_DARK_CID = 'igs-logo.png';
@@ -36,7 +37,17 @@ const INLINE_IMAGES = [
     { cid: STITCH_MARK_CID, load: getStitchMarkPng },
     { cid: IGS_LOGO_ON_DARK_CID, load: () => loadPng('igs-logo-on-dark.png', EMBEDDED_IGS_LOGO_ON_DARK_PNG) },
     { cid: IGS_LOGO_CID, load: () => loadPng('igs-logo.png', EMBEDDED_IGS_LOGO_PNG) },
+    ...Object.values(EMAIL_LOCKUPS).map((lockup) => ({ cid: lockup.cid, load: () => Buffer.from(lockup.png, 'base64') })),
 ];
+export const LOCKUP_VARIANTS = [
+    { audience: 'staff', onDark: false, scale: 0.8 },
+    // Blue headers: panel calendar invites and the open-requisition report.
+    { audience: 'staff', onDark: true, scale: 1 },
+    { audience: 'candidate', onDark: true, scale: 1 },
+    { audience: 'vendor', onDark: true, scale: 1 },
+    { audience: 'referral', onDark: true, scale: 1 },
+];
+export const lockupId = (v) => `${v.audience}-${v.onDark ? 'dark' : 'light'}`;
 /** CID attachments for every brand image the HTML references. */
 export function getEmailBrandInlineAttachments(html) {
     return INLINE_IMAGES.filter((image) => html.includes(`cid:${image.cid}`)).map((image) => ({
@@ -50,8 +61,21 @@ export function getEmailBrandInlineAttachments(html) {
 export function inlineBrandImagesAsDataUris(html) {
     return INLINE_IMAGES.reduce((out, image) => out.split(`cid:${image.cid}`).join(`data:image/png;base64,${image.load().toString('base64')}`), html);
 }
-/** Stitch mark + wordmark + IGS, matching the staff sidebar lockup. */
+/**
+ * Stitch mark + wordmark + IGS, matching the staff sidebar lockup. Emails use a pre-rendered image
+ * of it (Plus Jakarta Sans, rounded tile) so it is identical in every client, including classic
+ * Outlook, which has neither the web font nor rounded corners. Falls back to the live HTML.
+ */
 export function brandLockupHtml(accent, options) {
+    const audience = Object.keys(ACCENTS).find((key) => ACCENTS[key] === accent);
+    const image = audience ? EMAIL_LOCKUPS[lockupId({ audience, onDark: options.onDark })] : undefined;
+    if (image) {
+        return `<img src="cid:${image.cid}" width="${image.width}" height="${image.height}" alt="Stitch ATS | IGS" style="display:block;border:0;outline:none;width:${image.width}px;height:${image.height}px;" />`;
+    }
+    return brandLockupLiveHtml(accent, options);
+}
+/** The lockup as HTML and text. Source for the rendered images (npm run email:logos). */
+export function brandLockupLiveHtml(accent, options) {
     const { onDark } = options;
     const scale = options.scale ?? 1;
     const chip = onDark ? accent.chip : accent.primary;
