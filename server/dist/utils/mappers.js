@@ -1,4 +1,3 @@
-import { defaultUserAvatarUrl } from '../lib/userAvatar.js';
 import { parseFeatureTags } from '../lib/userTags.js';
 import { parseApprovalChainJson } from '../lib/offerApprovalChain.js';
 import { deserializeSkills } from '../lib/skills.js';
@@ -12,7 +11,8 @@ export function mapUser(u) {
         tags: parseFeatureTags(u.permissions),
         themePreference: 'light',
         createdAt: u.createdAt.toISOString(),
-        avatar: u.avatar ?? defaultUserAvatarUrl(u.name),
+        // No third-party default (it sent the user's name to an external avatar service); the UI draws initials.
+        avatar: u.avatar ?? undefined,
         phoneNumber: u.phoneNumber ?? undefined,
         address: u.address ?? undefined,
         resumeUrl: u.resumeUrl ?? undefined,
@@ -42,9 +42,29 @@ export function mapUserDirectoryEntry(u) {
         tags: parseFeatureTags(u.permissions),
         themePreference: 'light',
         createdAt: u.createdAt.toISOString(),
-        avatar: u.avatar ?? defaultUserAvatarUrl(u.name),
+        avatar: u.avatar ?? undefined,
         status: u.status,
         department: u.department ?? undefined,
+    };
+}
+/**
+ * The signed-in user's own session payload (login, refresh, /auth/me, self-service profile saves).
+ * Only what the app needs to route and render the user. Account-security state (failed sign-ins,
+ * lockout, MFA, sign-in provider, last sign-in) stays with the Admin user screens. Contact details
+ * (phone, department) are not sent here; the Settings page loads them from GET /users/me/profile.
+ */
+export function mapSessionUser(u) {
+    return {
+        uid: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        tags: parseFeatureTags(u.permissions),
+        themePreference: 'light',
+        avatar: u.avatar ?? undefined,
+        vendorId: u.vendorId ?? undefined,
+        mustChangePassword: u.mustChangePassword,
+        mustCompleteProfile: u.mustCompleteProfile,
     };
 }
 export function mapRequirement(r) {
@@ -292,14 +312,116 @@ const PORTAL_HIDDEN_CANDIDATE_FIELDS = [
     'referralAssignedToUserId',
     'referralAssignedAt',
     'referralBonusNote',
+    'referralReviewedAt',
+    'referralBonusDecidedAt',
     'legacyResumeId',
 ];
-/** mapCandidate for external portals: the same shape, minus internal-only fields. */
+/** mapCandidate for external portals (vendor, referrer): the same shape, minus internal-only fields. */
 export function mapCandidateForPortal(...args) {
     const mapped = { ...mapCandidate(...args) };
     for (const key of PORTAL_HIDDEN_CANDIDATE_FIELDS)
         delete mapped[key];
     return mapped;
+}
+/**
+ * Also hidden from the candidate's own portal: how they were sourced (referral, vendor, partner),
+ * the referrer's bonus, and internal reporting buckets.
+ */
+const SELF_HIDDEN_CANDIDATE_FIELDS = [
+    ...PORTAL_HIDDEN_CANDIDATE_FIELDS,
+    'referralRelationship',
+    'referralNotes',
+    'referralStage',
+    'referralRejectionReason',
+    'referralBonusStatus',
+    'referralBonusAmount',
+    'referralBonusEligibleOn',
+    'vendorId',
+    'partnerName',
+    'hireCategory',
+    'quarter',
+    'reqMonth',
+    'reqReceiptDate',
+    'sourceMonth',
+    'sourceWeek',
+    'offerMonth',
+    'offerWeek',
+    'offerQuarter',
+    'joiningMonth',
+    'joiningQuarter',
+];
+/** mapCandidate for the candidate portal: the candidate's own profile, without internal sourcing data. */
+export function mapCandidateForSelf(...args) {
+    const mapped = { ...mapCandidate(...args) };
+    for (const key of SELF_HIDDEN_CANDIDATE_FIELDS)
+        delete mapped[key];
+    return mapped;
+}
+/** Staff roles that may see a candidate's PAN (identity checks, offers, payroll). */
+const PAN_VIEW_ROLES = new Set([
+    'ADMIN',
+    'DEVELOPER',
+    'HR_HEAD',
+    'TA_MANAGER',
+    'HUMAN_RESOURCE',
+    'FINANCE_HEAD',
+    'RECRUITER',
+]);
+/** Interviewers assess the candidate; they do not need contact, pay, identity or referral data. */
+const INTERVIEWER_HIDDEN_CANDIDATE_FIELDS = [
+    'pan',
+    'phone',
+    'currentCTC',
+    'expectedCTC',
+    'noticePeriod',
+    'referredByEmail',
+    'referredByDepartment',
+    'referredByReferralCode',
+    'referralRelationship',
+    'referralNotes',
+    'referralRejectionReason',
+    'referralBonusStatus',
+    'referralBonusAmount',
+    'referralBonusEligibleOn',
+    'referralBonusDecidedAt',
+    'referralBonusNote',
+];
+/**
+ * mapCandidate for staff, trimmed by the viewer's role and the kind of response:
+ * - PAN appears only on a single-profile response, and only for PAN_VIEW_ROLES. Bulk lists,
+ *   search and matching never carry it.
+ * - Interviewers get no contact, pay, identity or referral details.
+ */
+export function mapCandidateForStaff(viewer, view, ...args) {
+    const mapped = { ...mapCandidate(...args) };
+    if (view === 'list' || !PAN_VIEW_ROLES.has(viewer.role))
+        delete mapped.pan;
+    if (viewer.role === 'INTERVIEWER') {
+        for (const key of INTERVIEWER_HIDDEN_CANDIDATE_FIELDS)
+            delete mapped[key];
+    }
+    return mapped;
+}
+/** Minimal candidate entry for the header quick-search dropdown. */
+export function mapCandidateSearchHit(c) {
+    return {
+        id: c.id,
+        name: c.name,
+        role: c.role,
+        status: c.status,
+        jobTitle: c.jobTitle ?? undefined,
+    };
+}
+/** Minimal requirement entry for the header quick-search dropdown. */
+export function mapRequirementSearchHit(r) {
+    return {
+        id: r.id,
+        jobCode: r.jobCode ?? undefined,
+        title: r.title,
+        department: r.department,
+        client: r.client ?? undefined,
+        status: r.status,
+    };
 }
 export function mapInterview(i) {
     return {
@@ -320,6 +442,21 @@ export function mapInterview(i) {
         allowEveryoneToPresent: i.allowEveryoneToPresent ?? false,
         optionalAttendeeIds: jsonStringList(i.optionalAttendeeIds),
         optionalAttendeeEmails: jsonStringList(i.optionalAttendeeEmails),
+    };
+}
+/** Interview as the candidate sees it: when, where and how, not who is on the panel or who scheduled it. */
+export function mapInterviewForCandidate(i) {
+    return {
+        id: i.id,
+        candidateId: i.candidateId,
+        requirementId: i.requirementId,
+        scheduledAt: i.scheduledAt.toISOString(),
+        type: i.type,
+        status: i.status,
+        meetingLink: i.meetingLink ?? undefined,
+        duration: i.duration ?? undefined,
+        location: i.location ?? undefined,
+        description: i.description ?? undefined,
     };
 }
 function jsonStringList(raw) {
@@ -440,6 +577,29 @@ export function mapOffer(o) {
         respondedBy: o.respondedBy ?? undefined,
         createdAt: o.createdAt.toISOString(),
         createdBy: o.createdBy,
+    };
+}
+/**
+ * Offer as the candidate sees it: the terms and the letter. Internal approval data (approvers,
+ * approval comments, rejection reasons, edit history, who created it) stays with staff.
+ */
+export function mapOfferForCandidate(o) {
+    const full = mapOffer(o);
+    return {
+        id: full.id,
+        candidateId: full.candidateId,
+        requirementId: full.requirementId,
+        baseSalary: full.baseSalary,
+        annualCtc: full.annualCtc,
+        equity: full.equity,
+        bonus: full.bonus,
+        status: full.status,
+        compensation: full.compensation,
+        letterHtml: full.letterHtml,
+        validUntil: full.validUntil,
+        sentAt: full.sentAt,
+        respondedAt: full.respondedAt,
+        createdAt: full.createdAt,
     };
 }
 function parseLogDetails(raw) {

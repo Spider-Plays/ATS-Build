@@ -1,0 +1,1 @@
+import{t as e}from"./index-Cdz-dNSB.js";function t(){return e(e=>e.requestConfirm)}export{t};

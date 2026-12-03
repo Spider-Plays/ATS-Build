@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { mapCandidate } from '../utils/mappers.js';
+import { mapCandidateForStaff } from '../utils/mappers.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { INTERNAL_ROLES } from '../lib/roles.js';
 import { logActivity } from '../services/activityLog.js';
@@ -11,7 +11,7 @@ router.use(requireAuth, requireActiveUser, requireRoles(...INTERNAL_ROLES));
 const userSelect = { id: true, name: true, email: true, department: true, referralCode: true };
 /** Portal-submitted referrals plus legacy ERP rows that already joined (for the bonus view). */
 const REFERRAL_ROW_WHERE = { referredByUserId: { not: null } };
-async function decorate(rows) {
+async function decorate(rows, viewer, view) {
     const userIds = [
         ...new Set(rows.flatMap((r) => [r.referredByUserId, r.referralAssignedToUserId, r.createdBy]).filter(Boolean)),
     ];
@@ -33,7 +33,7 @@ async function decorate(rows) {
         const owner = c.referralStage === 'ACCEPTED' && c.createdBy ? userById.get(c.createdBy) : undefined;
         const validUntil = referralValidUntil(c);
         return {
-            ...mapCandidate(c, {
+            ...mapCandidateForStaff(viewer, view, c, {
                 requirement: c.requirementId ? reqById.get(c.requirementId) ?? null : null,
                 referrer: c.referredByUserId ? userById.get(c.referredByUserId) ?? null : null,
                 recruiter: owner ?? null,
@@ -117,7 +117,7 @@ router.get('/', handle(async (req, res) => {
         where: { ...REFERRAL_ROW_WHERE, referralStage: { not: null } },
         orderBy: { createdAt: 'desc' },
     });
-    res.json(await decorate(rows));
+    res.json(await decorate(rows, req.auth, 'list'));
 }));
 /** Referrals waiting on the current recruiter (Approvals panel). */
 router.get('/assigned', handle(async (req, res) => {
@@ -125,7 +125,7 @@ router.get('/assigned', handle(async (req, res) => {
         where: { referralStage: 'ASSIGNED', referralAssignedToUserId: req.auth.userId },
         orderBy: { referralAssignedAt: 'desc' },
     });
-    res.json(await decorate(rows));
+    res.json(await decorate(rows, req.auth, 'list'));
 }));
 /** Joined referrals and their bonus state. */
 router.get('/bonuses', handle(async (req, res) => {
@@ -137,7 +137,7 @@ router.get('/bonuses', handle(async (req, res) => {
         where: { ...REFERRAL_ROW_WHERE, status: { in: ['JOINED', 'HIRED'] } },
         orderBy: { joiningDate: 'desc' },
     });
-    res.json(await decorate(rows));
+    res.json(await decorate(rows, req.auth, 'list'));
 }));
 router.get('/:id', handle(async (req, res) => {
     const auth = req.auth;
@@ -151,7 +151,7 @@ router.get('/:id', handle(async (req, res) => {
         orderBy: { timestamp: 'desc' },
         take: 30,
     });
-    const [item] = await decorate([row]);
+    const [item] = await decorate([row], req.auth, 'detail');
     res.json({
         candidate: item,
         timeline: logs.map((l) => ({
@@ -206,7 +206,7 @@ router.post('/:id/assign', handle(async (req, res) => {
     // Shortlist mail only on the first assignment, not on reassignment after Bank.
     if (row.referralStage === 'PENDING_REVIEW')
         notifyReferralCandidate(updated, 'SCREEN_SELECT');
-    res.json((await decorate([updated]))[0]);
+    res.json((await decorate([updated], req.auth, 'detail'))[0]);
 }));
 const reasonSchema = z.object({ reason: z.string().trim().min(3, 'Enter a reason').max(1000) });
 /** Referral team rejection: final, shown to the referrer. */
@@ -243,7 +243,7 @@ router.post('/:id/reject', handle(async (req, res) => {
         rejectionReason: reason,
         actorName: await actorName(auth.userId),
     });
-    res.json((await decorate([updated]))[0]);
+    res.json((await decorate([updated], req.auth, 'detail'))[0]);
 }));
 async function requireAssignee(auth, row) {
     if (row.referralStage !== 'ASSIGNED') {
@@ -277,7 +277,7 @@ router.post('/:id/accept', handle(async (req, res) => {
         performerRole: auth.role,
         details: { candidateName: row.name, recruiterId: ownerId },
     });
-    res.json((await decorate([updated]))[0]);
+    res.json((await decorate([updated], req.auth, 'detail'))[0]);
 }));
 /** Recruiter rejects: profile goes to Bank and back to the referral team for reassignment. */
 router.post('/:id/recruiter-reject', handle(async (req, res) => {
@@ -305,7 +305,7 @@ router.post('/:id/recruiter-reject', handle(async (req, res) => {
         details: { candidateName: row.name, reason, recruiterId },
     });
     sendReferralMail('referralRecruiterRejected', updated, { rejectionReason: reason }, [recruiterId]);
-    res.json((await decorate([updated]))[0]);
+    res.json((await decorate([updated], req.auth, 'detail'))[0]);
 }));
 const bonusSchema = z.object({
     action: z.enum(['GRANT', 'CANCEL', 'PAID']),
@@ -372,6 +372,6 @@ router.post('/:id/bonus', handle(async (req, res) => {
             note,
         },
     });
-    res.json((await decorate([updated]))[0]);
+    res.json((await decorate([updated], req.auth, 'detail'))[0]);
 }));
 export default router;

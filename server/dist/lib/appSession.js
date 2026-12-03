@@ -1,6 +1,6 @@
 import { prisma } from './prisma.js';
 import { withRefreshCookie } from './refreshCookie.js';
-import { mapUser } from '../utils/mappers.js';
+import { mapSessionUser } from '../utils/mappers.js';
 import { getAllowedPagesForRole } from './pageAccess.js';
 import { recordUserLogin } from './recordLogin.js';
 import { issueSession } from './sessionTokens.js';
@@ -20,5 +20,5 @@ export async function issueAppSession(userId, req, res) {
         tokenVersion: user.tokenVersion ?? 0,
     }, req);
     const allowedPages = await getAllowedPagesForRole(user.role);
-    return { ...withRefreshCookie(res, tokens), user: mapUser(user), allowedPages, loginHistoryId };
+    return { ...withRefreshCookie(res, tokens), user: mapSessionUser(user), allowedPages, loginHistoryId };
 }

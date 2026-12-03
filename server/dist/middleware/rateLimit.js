@@ -9,7 +9,7 @@ import { PostgresRateLimitStore } from '../lib/rateLimitStore.js';
 export const authRateLimiter = rateLimit({
     store: new PostgresRateLimitStore('auth:'),
     windowMs: 15 * 60 * 1000,
-    max: env.isProduction ? 200 : 1000,
+    max: env.isProduction ? 100 : 1000,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many attempts. Please try again later.' },

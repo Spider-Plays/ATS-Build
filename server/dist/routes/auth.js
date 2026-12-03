@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { env } from '../config/env.js';
-import { mapUser } from '../utils/mappers.js';
+import { mapSessionUser } from '../utils/mappers.js';
 import { getAllowedPagesForRole } from '../lib/pageAccess.js';
 import { requireAuth, requireActiveUser } from '../middleware/auth.js';
 import { authRateLimiter, loginRateLimiter, refreshRateLimiter } from '../middleware/rateLimit.js';
@@ -24,6 +24,7 @@ import { applyNoStoreAuth } from '../lib/authResponse.js';
 import { clearCounter, extendCounter, hitCounter, readCounter } from '../lib/rateLimitStore.js';
 import { verifyGoogleAccessToken, verifyGoogleIdToken } from '../lib/googleAuth.js';
 import { verifyMicrosoftIdToken } from '../lib/microsoftAuth.js';
+import { BLOCKED_CANDIDATE_EMAIL_MESSAGE, isBlockedCandidateEmail } from '../lib/candidateEmailDomain.js';
 import { bumpTokenVersionAndRevoke, issueSession, revokeRefreshToken, rotateRefreshToken, signAccessToken, } from '../lib/sessionTokens.js';
 const router = Router();
 router.use((_req, res, next) => {
@@ -82,6 +83,9 @@ router.post('/register-candidate', authRateLimiter, async (req, res, next) => {
             });
         }
         const email = parsed.data.email.toLowerCase();
+        if (isBlockedCandidateEmail(email)) {
+            return res.status(400).json({ error: BLOCKED_CANDIDATE_EMAIL_MESSAGE });
+        }
         const personalError = personalInfoPasswordError(parsed.data.password, {
             email,
             name: `${parsed.data.firstName} ${parsed.data.lastName}`,
@@ -164,11 +168,11 @@ router.use('/verify-email', emailVerificationRoutes);
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), BCRYPT_ROUNDS);
 /**
  * Account-wide backstop: this many consecutive wrong passwords (from any address) locks the account
- * for a while (see lib/accountLock). Set well above the per-address limit below, so one attacker
- * cannot lock a colleague out just by knowing their email; it still stops guessing spread over
- * many addresses.
+ * for a while (see lib/accountLock) and ends the account's existing sessions. Set above the
+ * per-address limit below, so one address alone cannot reach it; it stops guessing spread over
+ * several addresses.
  */
-const MAX_FAILED_LOGIN_ATTEMPTS = 25;
+const MAX_FAILED_LOGIN_ATTEMPTS = 10;
 /** Per address + account: 5 failures within 15 minutes blocks that address for that email for 15 minutes. */
 const LOGIN_FAILURE_LIMIT = 5;
 const LOGIN_LOCK_MS = 15 * 60 * 1000;
@@ -207,7 +211,6 @@ router.post('/login', authRateLimiter, loginRateLimiter, async (req, res, next) 
         const passwordOk = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
         const credentialsOk = Boolean(user?.passwordHash) && passwordOk;
         // While locked, the lock is only revealed to someone who already knows the correct password.
-        // Before that, a wrong password on an existing account reports the attempts left.
         if (user && isAccountLocked(user)) {
             if (!credentialsOk)
                 return res.status(401).json({ error: 'Invalid email or password' });
@@ -218,12 +221,13 @@ router.post('/login', authRateLimiter, loginRateLimiter, async (req, res, next) 
             if (user?.passwordHash) {
                 const attempts = user.failedLoginAttempts + 1;
                 const lock = attempts >= MAX_FAILED_LOGIN_ATTEMPTS;
-                // Lock new password sign-ins only. Wrong passwords come from whoever typed them, so they must
-                // not end the real user's existing sessions; revocation stays with password change and reset.
                 await prisma.user.update({
                     where: { id: user.id },
                     data: { failedLoginAttempts: attempts, ...(lock ? { lockedAt: new Date() } : {}) },
                 });
+                // Locking also signs the account out everywhere (access tokens and refresh tokens).
+                if (lock)
+                    await bumpTokenVersionAndRevoke(user.id);
             }
             // Same answer whether or not the account exists, so the response cannot be used to find
             // accounts (or count down their lockout). The lock is revealed only with the right password.
@@ -235,6 +239,9 @@ router.post('/login', authRateLimiter, loginRateLimiter, async (req, res, next) 
         }
         if (user.status === 'DISABLED') {
             return res.status(403).json({ error: 'Account disabled' });
+        }
+        if (user.role === 'CANDIDATE' && isBlockedCandidateEmail(user.email)) {
+            return res.status(403).json({ error: BLOCKED_CANDIDATE_EMAIL_MESSAGE });
         }
         if (user.role === 'CANDIDATE' && !user.emailVerifiedAt) {
             return res.status(403).json({
@@ -287,6 +294,9 @@ router.post('/google', authRateLimiter, async (req, res, next) => {
         }
         catch {
             return res.status(401).json({ error: 'Google sign-in failed. Please try again.' });
+        }
+        if (isBlockedCandidateEmail(profile.email)) {
+            return res.status(403).json({ error: BLOCKED_CANDIDATE_EMAIL_MESSAGE });
         }
         // Link by Google identity, or by verified email only for candidate accounts — a staff/admin
         // email is never matched through the candidate sign-in path (mirrors the Microsoft handler).
@@ -434,7 +444,7 @@ router.get('/me', requireAuth, requireActiveUser, async (req, res) => {
             sid: req.auth.sid,
         })
         : undefined;
-    res.json({ ...mapUser(user), allowedPages, ...(token ? { token } : {}) });
+    res.json({ ...mapSessionUser(user), allowedPages, ...(token ? { token } : {}) });
 });
 const changePasswordSchema = z.object({
     currentPassword: z.string().min(1, 'Current password is required'),
@@ -485,7 +495,7 @@ router.post('/change-password', requireAuth, requireActiveUser, async (req, res)
         tokenVersion,
     }, req);
     const allowedPages = await getAllowedPagesForRole(updated.role);
-    res.json({ ...withRefreshCookie(res, tokens), user: mapUser(updated), allowedPages });
+    res.json({ ...withRefreshCookie(res, tokens), user: mapSessionUser(updated), allowedPages });
 });
 /** Reset emails per address per hour, so the form cannot be used to flood someone's inbox. */
 const RESET_EMAILS_PER_HOUR = 3;
@@ -591,7 +601,7 @@ router.post('/refresh', refreshRateLimiter, async (req, res) => {
         return res.status(401).json({ error: 'Refresh token is not valid', code: 'INVALID_REFRESH' });
     }
     const allowedPages = await getAllowedPagesForRole(user.role);
-    res.json({ ...withRefreshCookie(res, tokens), user: mapUser(user), allowedPages });
+    res.json({ ...withRefreshCookie(res, tokens), user: mapSessionUser(user), allowedPages });
 });
 router.post('/logout', async (req, res) => {
     const parsed = z

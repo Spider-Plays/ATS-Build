@@ -28,3 +28,8 @@ export function mapVendor(v, ctx) {
             : {}),
     };
 }
+/** Vendor as its own portal users see it: without the internal notes staff keep about the vendor. */
+export function mapVendorForPortal(...args) {
+    const { notes: _notes, ...rest } = mapVendor(...args);
+    return rest;
+}

@@ -1,0 +1,1 @@
+import{d as e,i as t,u as n}from"./vendor-react-Dzkut4Th.js";var r=e();function i(){let{requirementId:e}=n();return e?(0,r.jsx)(t,{to:`/candidate/jobs/applied/${e}`,replace:!0}):(0,r.jsx)(t,{to:`/candidate/jobs?tab=applied`,replace:!0})}export{i as default};

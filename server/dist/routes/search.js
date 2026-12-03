@@ -1,8 +1,7 @@
 import { expensiveRateLimiter } from '../middleware/rateLimit.js';
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
-import { mapCandidate, mapRequirement, mapUser, mapUserDirectoryEntry, mapInterview } from '../utils/mappers.js';
-import { canManageUsers } from '../lib/orgAccess.js';
+import { mapCandidateSearchHit, mapRequirementSearchHit, mapUserDirectoryEntry, mapInterview } from '../utils/mappers.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { INTERNAL_ROLES } from '../lib/roles.js';
 import { buildCandidateListWhere } from '../lib/candidateAccess.js';
@@ -102,9 +101,9 @@ router.get('/', expensiveRateLimiter, async (req, res) => {
         };
     });
     res.json({
-        candidates: auth.role === 'INTERVIEWER' ? [] : candidates.map((c) => mapCandidate(c)),
-        requirements: requirements.map(mapRequirement),
-        users: users.map(canManageUsers(auth.role) ? mapUser : mapUserDirectoryEntry),
+        candidates: auth.role === 'INTERVIEWER' ? [] : candidates.map(mapCandidateSearchHit),
+        requirements: requirements.map(mapRequirementSearchHit),
+        users: users.map(mapUserDirectoryEntry),
         interviews,
     });
 });

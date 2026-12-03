@@ -218,8 +218,9 @@ export async function recordMfaFailure(userId) {
     });
     if (updated.mfaFailedAttempts < MFA_MAX_FAILED_ATTEMPTS)
         return false;
-    // Lock new sign-ins only; existing sessions belong to the real user, not to whoever is guessing.
+    // Lock sign-ins and end every existing session for the account.
     await prisma.user.update({ where: { id: userId }, data: { lockedAt: new Date() } });
+    await bumpTokenVersionAndRevoke(userId);
     return true;
 }
 export async function clearMfaFailures(userId) {

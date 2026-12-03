@@ -58,6 +58,17 @@ export function mapVendorOnboarding(row, opts) {
         updatedAt: row.updatedAt.toISOString(),
     };
 }
+/**
+ * Onboarding packet as the vendor sees it in its own portal: its answers and the outcome, without
+ * the staff review (evaluator strengths / risks, TA review notes) or who reviewed and decided.
+ */
+export function mapVendorOnboardingForPortal(row) {
+    const { evaluator: _evaluator, taReview: _taReview, decision, submittedBy: _submittedBy, ...rest } = mapVendorOnboarding(row, { includeScoring: false });
+    return {
+        ...rest,
+        decision: { status: decision.status, reason: decision.reason, decidedAt: decision.decidedAt },
+    };
+}
 /** Slim status payload for portal gate / list badges (never includes scoring). */
 export function mapVendorOnboardingStatus(row) {
     if (!row)

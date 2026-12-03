@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { httpUrlOptional } from '../lib/httpUrl.js';
 import { prisma } from '../lib/prisma.js';
-import { mapCandidate } from '../utils/mappers.js';
+import { mapCandidateForPortal as mapCandidate } from '../utils/mappers.js';
 import { DUPLICATE_CANDIDATE_EMAIL_MESSAGE, DUPLICATE_CANDIDATE_PAN_MESSAGE, findCandidateByEmail, findCandidateByPan, isValidPanFormat, } from '../lib/candidateDuplicate.js';
 import { requireAuth, requireActiveUser } from '../middleware/auth.js';
 import { logActivity } from '../services/activityLog.js';

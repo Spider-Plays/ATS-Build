@@ -1,0 +1,1 @@
+import{t as e}from"./clsx-DB0hHKMi.js";import{a as t}from"./material-BHFCjxTa.js";import{d as n}from"./vendor-react-Dzkut4Th.js";var r=n();function i({checked:n,onChange:i,disabled:a=!1,ariaLabel:o,id:s,className:c}){return(0,r.jsx)(t,{id:s,className:e(`inline-flex shrink-0`,c),selected:n,disabled:a,"aria-label":o,onInput:e=>{i(e.currentTarget.selected)}})}export{i as t};

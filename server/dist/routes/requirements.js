@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { mapActivityLog, mapCandidate, mapRequirement } from '../utils/mappers.js';
+import { mapActivityLog, mapCandidateForStaff, mapRequirement } from '../utils/mappers.js';
 import { requireAuth, requireActiveUser, requireRoles, requireRolesOrTag } from '../middleware/auth.js';
 import { INTERVIEW_PLAN_EDITORS, REQ_APPROVERS, REQUIREMENT_API_ROLES, STAFF_MUTATE } from '../lib/roles.js';
 import { ensureInterviewPlan, getCandidateStageProgress, mapPlanResponse, resolveCreateInterviewPanels, resolveCreateInterviewStages, } from '../lib/interviewPlan.js';
@@ -145,7 +145,7 @@ router.get('/:id/matching-profiles', async (req, res) => {
             alreadyLinked: m.alreadyLinked,
             linkedToOther: m.linkedToOther,
             viewerOwns: orgWide || c.createdBy === req.auth.userId,
-            candidate: mapCandidate(c, { requirement, recruiter: c.createdBy ? ownerById.get(c.createdBy) ?? null : null }),
+            candidate: mapCandidateForStaff(req.auth, 'list', c, { requirement, recruiter: c.createdBy ? ownerById.get(c.createdBy) ?? null : null }),
         };
     });
     res.json({ matches, totalCandidates: candidates.length });
@@ -254,7 +254,7 @@ router.post('/:id/link-candidate', requireRoles(...STAFF_MUTATE), async (req, re
         candidateWhere: candidateScope,
     });
     await syncRequirementHiringState(requirement.id, { notify: true });
-    res.json(mapCandidate(updated, { requirement }));
+    res.json(mapCandidateForStaff(req.auth, 'detail', updated, { requirement }));
 });
 router.get('/:id/interview-plan', async (req, res) => {
     try {

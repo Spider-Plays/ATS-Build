@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { httpUrlOptional } from '../lib/httpUrl.js';
 import { prisma } from '../lib/prisma.js';
-import { mapVendor } from '../utils/mapVendor.js';
+import { mapVendorForPortal as mapVendor } from '../utils/mapVendor.js';
 import { mapCandidateForPortal as mapCandidate } from '../utils/mappers.js';
 import { DUPLICATE_CANDIDATE_EMAIL_MESSAGE, DUPLICATE_CANDIDATE_PAN_MESSAGE, findCandidateByEmail, findCandidateByPan, isValidPanFormat, } from '../lib/candidateDuplicate.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
@@ -21,7 +21,7 @@ import { mapPortalPosition, vendorRequirementVisible } from '../lib/portalPositi
 import { isRequirementAcceptingCandidates, requirementApplicationsClosedMessage, } from '../lib/requirementHiring.js';
 import { refreshRequirementHiringState, syncRequirementHiringState } from '../lib/hiring.js';
 import { getPortalOnboardingContext, mergeEvaluationPatch, mergeOnboardingPatch, notifyHrManagersSubmitted, computeScoring, parseOnboardingJson, parseEvaluationJson, validateOnboardingComplete, validateEvaluationComplete, } from './vendorOnboarding.js';
-import { mapVendorOnboarding, mapVendorOnboardingStatus } from '../utils/mapVendorOnboarding.js';
+import { mapVendorOnboardingForPortal, mapVendorOnboardingStatus } from '../utils/mapVendorOnboarding.js';
 import { zEmail, zCtc, zExperience, zLinkedinOptional, zNoticePeriod, zOrgName, zPersonName, zPhone } from '../lib/fieldValidation.js';
 const router = Router();
 router.use(requireAuth, requireActiveUser, requireRoles('VENDOR'));
@@ -680,7 +680,7 @@ router.get('/onboarding', async (req, res) => {
         const status = mapVendorOnboardingStatus(ctx.row);
         res.json({
             vendor: mapVendor(ctx.vendor, { onboardingStatus: status?.status ?? null }),
-            onboarding: mapVendorOnboarding(ctx.row, { includeScoring: false }),
+            onboarding: mapVendorOnboardingForPortal(ctx.row),
             status,
             grandfathered: false,
         });
@@ -740,7 +740,7 @@ router.patch('/onboarding', async (req, res) => {
         });
         res.json({
             vendor: mapVendor(ctx.vendor, { onboardingStatus: mapVendorOnboardingStatus(row)?.status ?? null }),
-            onboarding: mapVendorOnboarding(row, { includeScoring: false }),
+            onboarding: mapVendorOnboardingForPortal(row),
             status: mapVendorOnboardingStatus(row),
         });
     }
@@ -812,7 +812,7 @@ router.patch('/onboarding/evaluation', async (req, res) => {
         });
         res.json({
             vendor: mapVendor(ctx.vendor, { onboardingStatus: mapVendorOnboardingStatus(row)?.status ?? null }),
-            onboarding: mapVendorOnboarding(row, { includeScoring: false }),
+            onboarding: mapVendorOnboardingForPortal(row),
             status: mapVendorOnboardingStatus(row),
         });
     }
@@ -883,7 +883,7 @@ router.post('/onboarding/submit', async (req, res) => {
         void notifyHrManagersSubmitted(ctx.vendor.name, ctx.vendor.id);
         res.json({
             vendor: mapVendor(ctx.vendor, { onboardingStatus: mapVendorOnboardingStatus(row)?.status ?? null }),
-            onboarding: mapVendorOnboarding(row, { includeScoring: false }),
+            onboarding: mapVendorOnboardingForPortal(row),
             status: mapVendorOnboardingStatus(row),
         });
     }

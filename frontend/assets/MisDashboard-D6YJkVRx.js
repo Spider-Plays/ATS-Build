@@ -1,1 +1,0 @@
-import"./rolldown-runtime-WkwZ5CU-.js";import{h as e,t}from"./vendor-react-BsxQzjHC.js";import{t as n}from"./chart-column-i6TQFZx5.js";import{t as r}from"./UnderConstructionPage-B4rk_DQU.js";e();var i=t(),a=`C:/ATS Source Code/src/pages/features/mis/MisDashboard.tsx`,o=()=>(0,i.jsxDEV)(r,{icon:n},void 0,!1,{fileName:a,lineNumber:6,columnNumber:10},void 0);export{o as default};

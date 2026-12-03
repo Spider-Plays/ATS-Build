@@ -1,0 +1,1 @@
+import{d as e}from"./vendor-react-Dzkut4Th.js";var t=e();function n({value:e,max:n,className:r=``}){let i=(e??``).length,a=i>=n*.9;return(0,t.jsxs)(`p`,{className:`mt-1 text-right text-[11px] tabular-nums ${a?`text-amber-600 font-semibold`:`text-primary/40`} ${r}`,"aria-live":`polite`,children:[i.toLocaleString(`en-IN`),` / `,n.toLocaleString(`en-IN`)]})}export{n as t};

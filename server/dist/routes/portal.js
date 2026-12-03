@@ -5,7 +5,8 @@ import { prisma } from '../lib/prisma.js';
 import { DUPLICATE_CANDIDATE_EMAIL_MESSAGE, DUPLICATE_CANDIDATE_PAN_MESSAGE, findCandidateByEmail, findCandidateByPan, } from '../lib/candidateDuplicate.js';
 import { getCandidateProfileMissing, isCandidateProfileComplete, PROFILE_FIELD_LABELS, } from '../lib/candidateProfileComplete.js';
 import { computeMatchScore } from '../lib/profileMatching.js';
-import { mapCandidate, mapCandidateForPortal, mapInterview, mapOffer, mapRequirement } from '../utils/mappers.js';
+import { mapCandidateForSelf, mapInterviewForCandidate, mapOfferForCandidate } from '../utils/mappers.js';
+import { maskEmailsInText } from '../lib/redactEmail.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { logActivity } from '../services/activityLog.js';
 import { handleUploadResume } from '../middleware/uploadResume.js';
@@ -127,7 +128,7 @@ function mapPortalUpdateEntry(log) {
         title: label,
         summary,
         at: log.timestamp.toISOString(),
-        performerName: log.performerName ?? undefined,
+        performerName: log.performerName ? maskEmailsInText(log.performerName) : undefined,
     };
 }
 router.post('/parse-resume', resumeParseRateLimiter, handleUploadResume, async (req, res) => {
@@ -275,7 +276,7 @@ router.put('/profile', async (req, res) => {
     });
     const status = profileStatusPayload(row);
     res.json({
-        candidate: mapCandidate(row),
+        candidate: mapCandidateForSelf(row),
         ...status,
     });
 });
@@ -365,7 +366,7 @@ router.post('/profile/resume', handleUploadResume, async (req, res) => {
     });
     const status = profileStatusPayload(updated);
     res.json({
-        candidate: mapCandidate(updated),
+        candidate: mapCandidateForSelf(updated),
         ...status,
     });
 });
@@ -412,7 +413,7 @@ router.post('/positions/:id/apply', async (req, res) => {
     if (existing.requirementId === requirement.id) {
         return res.json({
             alreadyApplied: true,
-            candidate: mapCandidate(existing, { requirement }),
+            candidate: mapCandidateForSelf(existing, { requirement }),
         });
     }
     if (existing.requirementId && existing.requirementId !== requirement.id) {
@@ -451,7 +452,7 @@ router.post('/positions/:id/apply', async (req, res) => {
     await syncRequirementHiringState(requirement.id, { notify: true });
     res.status(201).json({
         alreadyApplied: false,
-        candidate: mapCandidate(row, { requirement }),
+        candidate: mapCandidateForSelf(row, { requirement }),
     });
 });
 router.get('/applications', async (req, res) => {
@@ -567,8 +568,8 @@ router.get('/applications/:requirementId', async (req, res) => {
         .map(mapPortalUpdateEntry);
     res.json({
         application,
-        interviews: interviewRows.map(mapInterview),
-        offers: offerRows.map(mapOffer),
+        interviews: interviewRows.map(mapInterviewForCandidate),
+        offers: offerRows.map(mapOfferForCandidate),
         updates,
     });
 });
@@ -619,12 +620,12 @@ router.get('/me', async (req, res) => {
     res.json({
         linked: true,
         ...profileStatus,
-        candidate: mapCandidateForPortal(candidate, { requirement: linkedRequirement }),
-        requirement: requirementVisible && linkedRequirement ? mapRequirement(linkedRequirement) : null,
+        candidate: mapCandidateForSelf(candidate, { requirement: linkedRequirement }),
+        requirement: requirementVisible && linkedRequirement ? mapPortalPosition(linkedRequirement) : null,
         requirementHidden: !!linkedRequirement && !requirementVisible,
         requirementMessage,
-        interviews: interviews.map(mapInterview),
-        offers: offers.map(mapOffer).filter((o) => ['SENT', 'ACCEPTED', 'DECLINED', 'WITHDRAWN'].includes(o.status)),
+        interviews: interviews.map(mapInterviewForCandidate),
+        offers: offers.map(mapOfferForCandidate).filter((o) => ['SENT', 'ACCEPTED', 'DECLINED', 'WITHDRAWN'].includes(o.status)),
         user: { name: user.name, email: user.email },
     });
 });
@@ -654,7 +655,7 @@ router.get('/offers/:id', async (req, res) => {
     }
     const ctx = await loadOfferLetterContext(offer.id);
     res.json({
-        offer: mapOffer(offer),
+        offer: mapOfferForCandidate(offer),
         letterHtml: ctx?.letterHtml ?? offer.letterHtml,
     });
 });
@@ -723,7 +724,7 @@ router.post('/offers/:id/accept', async (req, res) => {
         performerRole: 'CANDIDATE',
         details: { via: 'portal' },
     });
-    res.json(mapOffer(row));
+    res.json(mapOfferForCandidate(row));
 });
 router.post('/offers/:id/decline', async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: req.auth.userId } });
@@ -761,6 +762,6 @@ router.post('/offers/:id/decline', async (req, res) => {
         performerRole: 'CANDIDATE',
         details: { via: 'portal' },
     });
-    res.json(mapOffer(row));
+    res.json(mapOfferForCandidate(row));
 });
 export default router;

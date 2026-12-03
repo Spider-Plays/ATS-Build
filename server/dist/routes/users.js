@@ -3,7 +3,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
-import { mapUser, mapUserDirectoryEntry } from '../utils/mappers.js';
+import { mapSessionUser, mapUser, mapUserDirectoryEntry } from '../utils/mappers.js';
 import { canManageUsers } from '../lib/orgAccess.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { generateTempPassword } from '../lib/password.js';
@@ -158,6 +158,17 @@ router.post('/', requireRoles('ADMIN'), async (req, res) => {
         ...(emailResult.sent ? {} : { setupUrl }),
     });
 });
+/** The caller's own contact details, for the Settings page only (kept out of the session payload). */
+router.get('/me/profile', async (req, res) => {
+    const user = await prisma.user.findUnique({
+        where: { id: req.auth.userId },
+        select: { phoneNumber: true, department: true },
+    });
+    if (!user)
+        return res.status(404).json({ error: 'Not found' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ phoneNumber: user.phoneNumber ?? undefined, department: user.department ?? undefined });
+});
 router.post('/me/complete-profile', async (req, res) => {
     const body = z
         .object({
@@ -173,7 +184,7 @@ router.post('/me/complete-profile', async (req, res) => {
             mustCompleteProfile: false,
         },
     });
-    res.json(mapUser(user));
+    res.json(mapSessionUser(user));
 });
 router.patch('/me', async (req, res) => {
     const body = z
@@ -210,7 +221,7 @@ router.patch('/me', async (req, res) => {
             ...(body.avatar !== undefined && { avatar: body.avatar || null }),
         },
     });
-    res.json(mapUser(user));
+    res.json(mapSessionUser(user));
 });
 router.get('/:id/login-history', requireRoles('ADMIN'), async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: req.params.id } });

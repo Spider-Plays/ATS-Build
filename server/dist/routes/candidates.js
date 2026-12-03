@@ -1,7 +1,7 @@
 import { expensiveRateLimiter } from '../middleware/rateLimit.js';
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
-import { mapCandidate } from '../utils/mappers.js';
+import { mapCandidateForStaff } from '../utils/mappers.js';
 import { requireAuth, requireActiveUser, requireRoles } from '../middleware/auth.js';
 import { logActivity } from '../services/activityLog.js';
 import { INTERNAL_ROLES, INTERVIEW_SCHEDULERS, STAFF_MUTATE, roleMatchesAllowed } from '../lib/roles.js';
@@ -116,7 +116,7 @@ router.get('/search', expensiveRateLimiter, async (req, res) => {
                 pageHeadlines[id] = result.headlines[id];
         }
         res.json({
-            items: ordered.map((c) => mapCandidate(c, {
+            items: ordered.map((c) => mapCandidateForStaff(req.auth, 'list', c, {
                 requirement: c.requirementId ? reqById.get(c.requirementId) : undefined,
                 recruiter: c.createdBy ? recruiterById.get(c.createdBy) : undefined,
                 referrer: c.referredByUserId ? referrerById.get(c.referredByUserId) : undefined,
@@ -170,7 +170,7 @@ router.get('/', async (req, res) => {
         ]);
         const reqById = new Map(requirements.map((r) => [r.id, r]));
         const recruiterById = new Map(recruiters.map((u) => [u.id, u]));
-        res.json(rows.map((c) => mapCandidate(c, {
+        res.json(rows.map((c) => mapCandidateForStaff(req.auth, 'list', c, {
             requirement: c.requirementId ? reqById.get(c.requirementId) ?? null : null,
             recruiter: c.createdBy ? recruiterById.get(c.createdBy) ?? null : null,
             referrer: c.referredByUserId
@@ -205,7 +205,7 @@ router.get('/by-requirement/:requirementId', async (req, res) => {
         },
         orderBy: { appliedDate: 'desc' },
     }));
-    res.json(rows.map((c) => mapCandidate(c)));
+    res.json(rows.map((c) => mapCandidateForStaff(req.auth, 'list', c)));
 });
 router.post('/parse-resume', requireRoles(...STAFF_MUTATE), expensiveRateLimiter, handleUploadResume, async (req, res) => {
     try {
@@ -367,7 +367,7 @@ router.post('/:id/resume', requireRoles(...STAFF_MUTATE), handleUploadResume, as
             performedBy: req.auth.userId,
             details: { fileName: req.file.originalname },
         });
-        res.json(mapCandidate(updated));
+        res.json(mapCandidateForStaff(req.auth, 'detail', updated));
     }
     catch (err) {
         if (err instanceof CandidateAccessError) {
@@ -402,7 +402,7 @@ router.delete('/:id/resume', async (req, res) => {
             updatedAt: new Date(),
         },
     });
-    res.json(mapCandidate(updated));
+    res.json(mapCandidateForStaff(req.auth, 'detail', updated));
 });
 router.get('/:id/match-breakdown', async (req, res) => {
     try {
@@ -480,7 +480,7 @@ router.get('/:id', async (req, res) => {
             })
             : null,
     ]);
-    res.json({ ...mapCandidate(row, { requirement, recruiter, referrer }), viewerAccess: await candidateViewerAccess(req.auth, row.id) });
+    res.json({ ...mapCandidateForStaff(req.auth, 'detail', row, { requirement, recruiter, referrer }), viewerAccess: await candidateViewerAccess(req.auth, row.id) });
 });
 /**
  * What this viewer may do on the profile. Every recruiter can open any profile, but editing stays
@@ -664,7 +664,7 @@ router.post('/', requireRoles(...STAFF_MUTATE), async (req, res) => {
     if (row.requirementId) {
         await syncRequirementHiringState(row.requirementId, { notify: true });
     }
-    res.status(201).json(mapCandidate(row));
+    res.status(201).json(mapCandidateForStaff(req.auth, 'detail', row));
 });
 router.patch('/:id', requireRoles(...STAFF_MUTATE), async (req, res) => {
     try {
@@ -889,7 +889,7 @@ router.patch('/:id', requireRoles(...STAFF_MUTATE), async (req, res) => {
                 referredByUserId: row.referredByUserId,
             }, existing.status);
         }
-        res.json(mapCandidate(row, { requirement, recruiter, referrer }));
+        res.json(mapCandidateForStaff(req.auth, 'detail', row, { requirement, recruiter, referrer }));
     }
     catch (err) {
         if (err instanceof CandidateAccessError) {
@@ -1003,7 +1003,7 @@ router.patch('/:id/status', requireRoles(...STAFF_MUTATE), async (req, res) => {
             requirementId: row.requirementId,
             referredByUserId: row.referredByUserId,
         }, existing.status);
-        res.json(mapCandidate(row));
+        res.json(mapCandidateForStaff(req.auth, 'detail', row));
     }
     catch (err) {
         if (err instanceof CandidateAccessError) {
