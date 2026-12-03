@@ -1,0 +1,1 @@
+import"./rolldown-runtime-WkwZ5CU-.js";import{d as e,m as t}from"./vendor-react-Dzkut4Th.js";import{t as n}from"./chart-column-u_wXlqqv.js";import{t as r}from"./UnderConstructionPage-CwEzzSLb.js";t();var i=e(),a=()=>(0,i.jsx)(r,{icon:n});export{a as default};

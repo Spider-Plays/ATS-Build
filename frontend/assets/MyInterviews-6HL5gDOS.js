@@ -1,1 +1,0 @@
-import e from"./Interviews-Cke_wYNb.js";import{d as t}from"./vendor-react-Dzkut4Th.js";var n=t(),r=()=>(0,n.jsx)(e,{mineOnly:!0});export{r as default};

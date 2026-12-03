@@ -1,0 +1,1 @@
+import"./rolldown-runtime-WkwZ5CU-.js";import{d as e,i as t,m as n}from"./vendor-react-Dzkut4Th.js";import{Bt as r,kr as i}from"./index-OE5U2Zqo.js";n();var a=e();function o(){let{user:e}=i();return(0,a.jsx)(t,{to:r(e?.role,e?.tags),replace:!0})}export{o as default};

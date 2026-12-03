@@ -1,1 +1,0 @@
-import{c as e,d as t,i as n}from"./vendor-react-Dzkut4Th.js";import{Sr as r}from"./index-Cdz-dNSB.js";var i=t();function a(){let t=e(),a=t.pathname===`/portal`?r:`${r}${t.pathname.slice(7)}`;return(0,i.jsx)(n,{to:`${a}${t.search}`,replace:!0})}export{a as LegacyPortalRedirect};

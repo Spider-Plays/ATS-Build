@@ -3,7 +3,6 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { Prisma } from '@prisma/client';
 import { env } from './config/env.js';
-import { resolveApiBuildId } from './config/buildId.js';
 import { prisma } from './lib/prisma.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
@@ -131,17 +130,15 @@ app.get('/', (_req, res) => {
         hint: `Open the app at ${env.clientOrigin}.`,
     });
 });
-// Public, so it says only whether the API is up. buildId is an opaque build hash the SPA
-// compares to detect a new deploy (src/lib/deploySync.ts); it reveals no configuration.
+// Public, so it says only whether the API is up: no build or version details.
 app.get('/api/health', async (_req, res) => {
-    const buildId = resolveApiBuildId();
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     try {
         await prisma.$queryRaw `SELECT 1`;
-        res.json({ ok: true, buildId });
+        res.json({ ok: true });
     }
     catch {
-        res.status(503).json({ ok: false, buildId });
+        res.status(503).json({ ok: false });
     }
 });
 app.use('/api/auth', authRoutes);

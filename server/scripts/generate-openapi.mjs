@@ -384,7 +384,7 @@ p['/api/health'] = op('get', 'Health check', {
   tags: ['Health'],
   security: [],
   responses: {
-    200: { description: 'Healthy', content: { 'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' }, database: { type: 'string' }, buildId: { type: 'string' }, email: { type: 'string' } } } } } },
+    200: { description: 'Healthy', content: { 'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' } } } } } },
     503: { description: 'Database unavailable', content: { 'application/json': { schema: ref('Error') } } },
   },
   include503: true,
